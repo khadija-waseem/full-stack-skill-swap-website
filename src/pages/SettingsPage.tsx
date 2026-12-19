@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { PasswordInput } from '../components/PasswordInput';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
 
@@ -121,27 +122,25 @@ export const SettingsPage: React.FC = () => {
                 <label htmlFor="curPw" className="form-label small fw-semibold">
                   Current Password
                 </label>
-                <input
+                <PasswordInput
                   id="curPw"
-                  type="password"
-                  className="form-control"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   required
+                  autoComplete="current-password"
                 />
               </div>
               <div>
                 <label htmlFor="newPw" className="form-label small fw-semibold">
                   New Password
                 </label>
-                <input
+                <PasswordInput
                   id="newPw"
-                  type="password"
-                  className="form-control"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Minimum 6 characters"
                   required
+                  autoComplete="new-password"
                 />
               </div>
               <button type="submit" className="btn-ss-primary btn-sm mt-1" style={{ width: 'fit-content' }}>

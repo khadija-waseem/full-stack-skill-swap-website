@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { PasswordInput } from '../components/PasswordInput';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
 
@@ -101,25 +102,19 @@ export const LoginPage: React.FC = () => {
               <label htmlFor="loginPassword" className="form-label small fw-semibold">
                 Password
               </label>
-              <input
+              <PasswordInput
                 id="loginPassword"
-                type="password"
-                className={`form-control ${fieldErrors.password ? 'is-invalid' : ''}`}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
                 }}
                 placeholder="Enter password"
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={fieldErrors.password ? 'loginPasswordErr' : undefined}
+                error={fieldErrors.password}
+                errorId="loginPasswordErr"
                 required
+                autoComplete="current-password"
               />
-              {fieldErrors.password && (
-                <div id="loginPasswordErr" className="invalid-feedback">
-                  {fieldErrors.password}
-                </div>
-              )}
             </div>
 
             <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
@@ -293,50 +288,38 @@ export const RegisterPage: React.FC = () => {
               <label htmlFor="regPassword" className="form-label small fw-semibold">
                 Password
               </label>
-              <input
+              <PasswordInput
                 id="regPassword"
-                type="password"
-                className={`form-control ${errors.password ? 'is-invalid' : ''}`}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (errors.password) setErrors((p) => ({ ...p, password: '' }));
                 }}
                 placeholder="Minimum 6 characters with letters & numbers"
-                aria-invalid={Boolean(errors.password)}
-                aria-describedby={errors.password ? 'regPasswordErr' : undefined}
+                error={errors.password}
+                errorId="regPasswordErr"
                 required
+                autoComplete="new-password"
               />
-              {errors.password && (
-                <div id="regPasswordErr" className="invalid-feedback">
-                  {errors.password}
-                </div>
-              )}
             </div>
 
             <div>
               <label htmlFor="regConfirmPassword" className="form-label small fw-semibold">
                 Confirm Password
               </label>
-              <input
+              <PasswordInput
                 id="regConfirmPassword"
-                type="password"
-                className={`form-control ${errors.confirmPassword ? 'is-invalid' : ''}`}
                 value={confirmPassword}
                 onChange={(e) => {
                   setConfirmPassword(e.target.value);
                   if (errors.confirmPassword) setErrors((p) => ({ ...p, confirmPassword: '' }));
                 }}
                 placeholder="Re-enter password"
-                aria-invalid={Boolean(errors.confirmPassword)}
-                aria-describedby={errors.confirmPassword ? 'regConfirmErr' : undefined}
+                error={errors.confirmPassword}
+                errorId="regConfirmErr"
                 required
+                autoComplete="new-password"
               />
-              {errors.confirmPassword && (
-                <div id="regConfirmErr" className="invalid-feedback">
-                  {errors.confirmPassword}
-                </div>
-              )}
             </div>
 
             <div>
