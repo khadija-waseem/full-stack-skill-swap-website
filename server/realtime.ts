@@ -152,11 +152,42 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
         if (CALL_SIGNAL_EVENTS.has(parsed.event) || parsed.event === 'chat:typing') {
           const targetId = Number(parsed.targetUserId);
           if (!Number.isInteger(targetId) || targetId <= 0 || targetId === meta.userId) return;
-          if (areUsersBlocked(meta.userId, targetId)) return;
+          if (areUsersBlocked(meta.userId, targetId)) {
+            if (parsed.event === 'call:ring') {
+              emitToUser(meta.userId, 'call:unavailable', {
+                fromUserId: targetId,
+                reason: 'blocked',
+              });
+            }
+            return;
+          }
 
           const senderRow = db.prepare('SELECT name FROM users WHERE id = ?').get(meta.userId) as
             | { name: string }
             | undefined;
+
+          if (parsed.event === 'call:ring') {
+            const targetSockets = clientsByUser.get(targetId);
+            const isOnline =
+              Boolean(targetSockets) &&
+              Array.from(targetSockets!).some((sock) => sock.readyState === WebSocket.OPEN);
+            if (!isOnline) {
+              emitToUser(meta.userId, 'call:unavailable', {
+                fromUserId: targetId,
+                reason: 'offline',
+              });
+              return;
+            }
+            emitToUser(targetId, 'call:ring', {
+              ...(parsed.payload || {}),
+              fromUserId: meta.userId,
+              fromName: senderRow?.name || 'Member',
+            });
+            emitToUser(meta.userId, 'call:ringing', {
+              fromUserId: targetId,
+            });
+            return;
+          }
 
           emitToUser(targetId, parsed.event, {
             ...(parsed.payload || {}),

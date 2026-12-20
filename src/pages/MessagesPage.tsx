@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AvatarBadge } from '../components/AvatarBadge';
-import { CallOverlay } from '../components/CallOverlay';
 import { ModalDialog } from '../components/ModalDialog';
 import { StatusIndicator } from '../components/StatusIndicator';
 import { useSkillSwap } from '../context/SkillSwapContext';
@@ -12,11 +11,13 @@ export const MessagesPage: React.FC = () => {
     currentUser,
     contacts,
     resources,
+    onlineUserIds,
     getThread,
     sendMessage,
     reportUser,
     sendSignal,
     subscribeSignals,
+    startCall,
   } = useSkillSwap();
   useDocumentTitle('In-Platform Messaging');
 
@@ -34,49 +35,29 @@ export const MessagesPage: React.FC = () => {
   const [reportDetails, setReportDetails] = useState('');
   const [partnerTyping, setPartnerTyping] = useState(false);
 
-  const [callState, setCallState] = useState<{
-    partnerId: number | null;
-    partnerName: string | null;
-    type: 'audio' | 'video';
-    isInitiator: boolean;
-  }>({
-    partnerId: null,
-    partnerName: null,
-    type: 'audio',
-    isInitiator: true,
-  });
-
-  const [incomingCall, setIncomingCall] = useState<{
-    fromUserId: number;
-    fromName: string;
-    callType: 'audio' | 'video';
-  } | null>(null);
-
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const thread = activePartner ? getThread(activePartner.id) : [];
+  const partnerIsLive = activePartner ? onlineUserIds.includes(activePartner.id) : false;
+
+  useEffect(() => {
+    setPartnerTyping(false);
+  }, [activePartner?.id]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [thread.length, activePartner?.id]);
 
-  // Listen for live incoming calls & typing indicators over WebSocket
+  // Listen for live typing indicators over WebSocket
   useEffect(() => {
     const unsubscribe = subscribeSignals((sig) => {
       const fromId = sig.payload.fromUserId;
-      const fromName = sig.payload.fromName || 'Member';
       if (!fromId) return;
 
       if (sig.event === 'chat:typing' && activePartner?.id === fromId) {
         setPartnerTyping(true);
         if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
         typingTimerRef.current = window.setTimeout(() => setPartnerTyping(false), 2000);
-      } else if (sig.event === 'call:ring') {
-        setIncomingCall({
-          fromUserId: fromId,
-          fromName,
-          callType: sig.payload.callType === 'video' ? 'video' : 'audio',
-        });
       }
     });
     return () => {
@@ -126,44 +107,6 @@ export const MessagesPage: React.FC = () => {
         Discuss learning goals and share study resources in real time without exposing personal contact details.
       </p>
 
-      {incomingCall && (
-        <div
-          className="alert alert-primary d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3"
-          role="alert"
-        >
-          <div>
-            <strong>Incoming {incomingCall.callType} call</strong> from {incomingCall.fromName}
-          </div>
-          <div className="d-flex gap-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-success"
-              onClick={() => {
-                setCallState({
-                  partnerId: incomingCall.fromUserId,
-                  partnerName: incomingCall.fromName,
-                  type: incomingCall.callType,
-                  isInitiator: false,
-                });
-                setIncomingCall(null);
-              }}
-            >
-              Accept
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-danger"
-              onClick={() => {
-                sendSignal(incomingCall.fromUserId, 'call:reject', {});
-                setIncomingCall(null);
-              }}
-            >
-              Decline
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="row g-3">
         <aside className="col-md-4" aria-label="Partner conversations">
           <div className="ss-card p-3 h-100">
@@ -195,7 +138,14 @@ export const MessagesPage: React.FC = () => {
               <>
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom pb-2 mb-3">
                   <div>
-                    <strong>{activePartner.name}</strong>
+                    <div className="d-flex align-items-center gap-2">
+                      <strong>{activePartner.name}</strong>
+                      <span
+                        className={`small ${partnerIsLive ? 'text-success' : 'text-muted'}`}
+                      >
+                        {partnerIsLive ? '• Live now' : '• Offline'}
+                      </span>
+                    </div>
                     {partnerTyping && (
                       <div className="small text-primary">Typing…</div>
                     )}
@@ -204,14 +154,7 @@ export const MessagesPage: React.FC = () => {
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-success"
-                      onClick={() =>
-                        setCallState({
-                          partnerId: activePartner.id,
-                          partnerName: activePartner.name,
-                          type: 'audio',
-                          isInitiator: true,
-                        })
-                      }
+                      onClick={() => startCall(activePartner.id, activePartner.name, 'audio')}
                     >
                       <i className="bi bi-telephone me-1" aria-hidden="true" />
                       Audio
@@ -219,14 +162,7 @@ export const MessagesPage: React.FC = () => {
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-primary"
-                      onClick={() =>
-                        setCallState({
-                          partnerId: activePartner.id,
-                          partnerName: activePartner.name,
-                          type: 'video',
-                          isInitiator: true,
-                        })
-                      }
+                      onClick={() => startCall(activePartner.id, activePartner.name, 'video')}
                     >
                       <i className="bi bi-camera-video me-1" aria-hidden="true" />
                       Video
@@ -382,14 +318,6 @@ export const MessagesPage: React.FC = () => {
           </div>
         </div>
       </ModalDialog>
-
-      <CallOverlay
-        partnerId={callState.partnerId}
-        partnerName={callState.partnerName}
-        callType={callState.type}
-        isInitiator={callState.isInitiator}
-        onEnd={() => setCallState((prev) => ({ ...prev, partnerId: null, partnerName: null }))}
-      />
     </div>
   );
 };

@@ -44,6 +44,19 @@ export interface CallSignalEvent {
   at: number;
 }
 
+export interface ActiveCallState {
+  partnerId: number;
+  partnerName: string;
+  callType: 'audio' | 'video';
+  isInitiator: boolean;
+}
+
+export interface IncomingCallState {
+  fromUserId: number;
+  fromName: string;
+  callType: 'audio' | 'video';
+}
+
 type SignalListener = (sig: CallSignalEvent) => void;
 
 interface SkillSwapContextValue {
@@ -58,9 +71,15 @@ interface SkillSwapContextValue {
   addToast: (message: string, tone?: ToastItem['tone']) => void;
   dismissToast: (id: number) => void;
 
-  // Real-time signaling for calls & typing
-  sendSignal: (targetUserId: number, event: string, payload?: Record<string, unknown>) => void;
+  // Real-time signaling & global calls
+  sendSignal: (targetUserId: number, event: string, payload?: Record<string, unknown>) => boolean;
   subscribeSignals: (listener: SignalListener) => () => void;
+  activeCall: ActiveCallState | null;
+  incomingCall: IncomingCallState | null;
+  startCall: (partnerId: number, partnerName: string, callType: 'audio' | 'video') => void;
+  acceptIncomingCall: () => void;
+  declineIncomingCall: () => void;
+  endCall: () => void;
 
   // Auth & Profile
   login: (email: string, password: string) => Promise<void>;
@@ -151,6 +170,8 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [activeCall, setActiveCall] = useState<ActiveCallState | null>(null);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const signalListenersRef = useRef<Set<SignalListener>>(new Set());
@@ -387,6 +408,31 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 payload: data.payload as CallSignalEvent['payload'],
                 at: data.at,
               };
+              const fromId = sig.payload.fromUserId;
+              const fromName = sig.payload.fromName || 'Member';
+              if (sig.event === 'call:ring' && fromId) {
+                setActiveCall((currentActive) => {
+                  if (currentActive) {
+                    // Busy on another call
+                    ws.send(
+                      JSON.stringify({
+                        event: 'call:reject',
+                        targetUserId: fromId,
+                        payload: { reason: 'busy' },
+                      })
+                    );
+                    return currentActive;
+                  }
+                  setIncomingCall({
+                    fromUserId: fromId,
+                    fromName,
+                    callType: sig.payload.callType === 'video' ? 'video' : 'audio',
+                  });
+                  return currentActive;
+                });
+              } else if (sig.event === 'call:end' && fromId) {
+                setIncomingCall((inc) => (inc?.fromUserId === fromId ? null : inc));
+              }
               signalListenersRef.current.forEach((fn) => fn(sig));
             }
           } catch {
@@ -428,11 +474,13 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [currentUserId, addToast, refreshSnapshot]);
 
   const sendSignal = useCallback(
-    (targetUserId: number, event: string, payload: Record<string, unknown> = {}) => {
+    (targetUserId: number, event: string, payload: Record<string, unknown> = {}): boolean => {
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ event, targetUserId, payload }));
+        return true;
       }
+      return false;
     },
     []
   );
@@ -442,6 +490,41 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => {
       signalListenersRef.current.delete(listener);
     };
+  }, []);
+
+  const startCall = useCallback(
+    (partnerId: number, partnerName: string, callType: 'audio' | 'video') => {
+      if (!partnerId) return;
+      setIncomingCall(null);
+      setActiveCall({ partnerId, partnerName, callType, isInitiator: true });
+    },
+    []
+  );
+
+  const acceptIncomingCall = useCallback(() => {
+    setIncomingCall((inc) => {
+      if (!inc) return null;
+      setActiveCall({
+        partnerId: inc.fromUserId,
+        partnerName: inc.fromName,
+        callType: inc.callType,
+        isInitiator: false,
+      });
+      return null;
+    });
+  }, []);
+
+  const declineIncomingCall = useCallback(() => {
+    setIncomingCall((inc) => {
+      if (inc) {
+        sendSignal(inc.fromUserId, 'call:reject', { reason: 'declined' });
+      }
+      return null;
+    });
+  }, [sendSignal]);
+
+  const endCall = useCallback(() => {
+    setActiveCall(null);
   }, []);
 
   const onlineUserIds = useMemo(() => snapshot?.onlineUserIds ?? [], [snapshot]);
@@ -1138,6 +1221,12 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     dismissToast,
     sendSignal,
     subscribeSignals,
+    activeCall,
+    incomingCall,
+    startCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    endCall,
     login,
     register,
     logout,

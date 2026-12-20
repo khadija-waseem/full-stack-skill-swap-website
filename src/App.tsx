@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { CallOverlay } from './components/CallOverlay';
 import { Footer } from './components/Footer';
 import { Navbar } from './components/Navbar';
 import { ToastStack } from './components/ToastStack';
@@ -39,7 +40,18 @@ const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 const AppShell: React.FC = () => {
-  const { loading, loadError, retryLoad, toasts, dismissToast } = useSkillSwap();
+  const {
+    loading,
+    loadError,
+    retryLoad,
+    toasts,
+    dismissToast,
+    activeCall,
+    incomingCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    endCall,
+  } = useSkillSwap();
 
   return (
     <>
@@ -188,6 +200,52 @@ const AppShell: React.FC = () => {
       </main>
 
       <Footer />
+      {incomingCall && (
+        <section
+          className="ss-call-panel p-3"
+          role="alertdialog"
+          aria-live="assertive"
+          aria-label="Incoming call"
+        >
+          <div className="d-flex align-items-center justify-content-between gap-3">
+            <div>
+              <div className="fw-bold">
+                <i
+                  className={`bi ${incomingCall.callType === 'video' ? 'bi-camera-video-fill' : 'bi-telephone-fill'} me-2 text-success`}
+                  aria-hidden="true"
+                />
+                Incoming {incomingCall.callType} call
+              </div>
+              <div className="small opacity-75">{incomingCall.fromName}</div>
+            </div>
+            <div className="d-flex gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-success"
+                onClick={acceptIncomingCall}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={declineIncomingCall}
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+      {activeCall && (
+        <CallOverlay
+          partnerId={activeCall.partnerId}
+          partnerName={activeCall.partnerName}
+          callType={activeCall.callType}
+          isInitiator={activeCall.isInitiator}
+          onEnd={endCall}
+        />
+      )}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </>
   );
