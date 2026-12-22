@@ -333,6 +333,7 @@ export const ForgotPasswordPage: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+  const [emailSent, setEmailSent] = useState<boolean | null>(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -340,6 +341,7 @@ export const ForgotPasswordPage: React.FC = () => {
     e.preventDefault();
     setFormError('');
     setInfoMessage('');
+    setEmailSent(null);
     if (!EMAIL_REGEX.test(email.trim())) {
       setFormError('Please enter a valid email address.');
       return;
@@ -353,7 +355,15 @@ export const ForgotPasswordPage: React.FC = () => {
           body: JSON.stringify({ email: email.trim() }),
         }
       );
+      const sent = Boolean(res.emailConfigured);
+      setEmailSent(sent);
       setInfoMessage(res.message);
+      addToast(
+        sent
+          ? 'Verification code sent! Please check your email inbox (expires in 15 minutes).'
+          : 'Reset request saved. Automatic email delivery is not configured yet—use Admin → Resets for a one-time code.',
+        sent ? 'success' : 'info'
+      );
       setStep('reset');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to start password reset.');
@@ -415,8 +425,22 @@ export const ForgotPasswordPage: React.FC = () => {
           </p>
 
           {infoMessage && (
-            <div className="alert alert-info small" role="status">
-              {infoMessage}
+            <div
+              className={`alert ${emailSent ? 'alert-success' : 'alert-warning'} small`}
+              role={emailSent ? 'status' : 'alert'}
+            >
+              <div className="fw-semibold mb-1">
+                {emailSent ? 'Verification Code Sent' : 'Email Delivery Not Configured Yet'}
+              </div>
+              <div>{infoMessage}</div>
+              {emailSent === false && (
+                <div className="mt-2">
+                  For security, reset codes are never shown publicly on this page. Ask the site administrator
+                  to issue a one-time code in <strong>Admin → Resets</strong>, or configure{' '}
+                  <span className="ss-mono">RESEND_API_KEY</span> and{' '}
+                  <span className="ss-mono">MAIL_FROM</span> to send codes directly to users&apos; email inboxes.
+                </div>
+              )}
             </div>
           )}
 
@@ -522,6 +546,8 @@ export const ForgotPasswordPage: React.FC = () => {
                 className="btn btn-link btn-sm text-decoration-none p-0"
                 onClick={() => {
                   setFormError('');
+                  setInfoMessage('');
+                  setEmailSent(null);
                   setStep('request');
                 }}
               >

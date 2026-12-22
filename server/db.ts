@@ -28,7 +28,14 @@ fs.mkdirSync(DB_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 
-db.exec('PRAGMA journal_mode = WAL;');
+// Ensure every write flushes directly into skillswap.db (avoids lost accounts if -wal/-shm files aren't preserved across restarts)
+try {
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+} catch {
+  // Ignore if not previously in WAL mode
+}
+db.exec('PRAGMA journal_mode = DELETE;');
+db.exec('PRAGMA synchronous = FULL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 export function dayFromOffset(offset: number): string {
@@ -597,3 +604,31 @@ export function sanitizeUrl(raw?: string | null): string | null {
 
 // Keep database strictly real-users-only (no dummy accounts or fake reviews seeded)
 initSchema();
+
+// Safeguard: remove legacy sample seed accounts if an older snapshot ever restores them
+const LEGACY_SEED_EMAILS = [
+  'admin@skillswap.pk',
+  'ali.raza@skillswap.pk',
+  'sara.khan@skillswap.pk',
+  'hamza.tariq@skillswap.pk',
+  'ayesha.noor@skillswap.pk',
+  'bilal.ahmed@skillswap.pk',
+  'zainab.fatima@skillswap.pk',
+];
+try {
+  const placeholders = LEGACY_SEED_EMAILS.map(() => '?').join(', ');
+  const existingLegacy = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM users WHERE email IN (${placeholders})`)
+    .get(...LEGACY_SEED_EMAILS) as { cnt: number };
+  if (existingLegacy.cnt > 0) {
+    db.exec('BEGIN IMMEDIATE;');
+    db.prepare(`DELETE FROM users WHERE email IN (${placeholders})`).run(...LEGACY_SEED_EMAILS);
+    db.exec('COMMIT;');
+  }
+} catch {
+  try {
+    db.exec('ROLLBACK;');
+  } catch {
+    // Ignore rollback error if no active transaction
+  }
+}

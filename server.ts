@@ -40,7 +40,6 @@ import {
   verifyPassword,
   type UserRow,
 } from './server/db';
-import { generateFullStackProjectZip } from './server/projectZip';
 import { attachRealtimeServer, broadcastAll, emitToUser, emitToUsers, getOnlineUserIds } from './server/realtime';
 import type { Skill, SkillLevel, SessionStatus } from './src/types/skillswap';
 
@@ -298,19 +297,7 @@ app.post('/api/platform-reviews', attachOptionalAuth, (req: AuthenticatedRequest
   res.status(201).json(payload);
 });
 
-// Full-stack project ZIP download endpoint
-app.get('/api/download-project', async (_req, res) => {
-  try {
-    const zipBuffer = await generateFullStackProjectZip();
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="skillswap-fullstack.zip"');
-    res.setHeader('Content-Length', String(zipBuffer.length));
-    res.send(zipBuffer);
-  } catch (err) {
-    console.error('ZIP generation failed:', err);
-    res.status(500).json({ error: 'Unable to generate full-stack project ZIP.' });
-  }
-});
+// Project source ZIP download has been disabled by the site owner.
 
 // =============================================================================
 // Authentication

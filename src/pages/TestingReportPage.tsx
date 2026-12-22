@@ -3,7 +3,6 @@ import { SegmentedFilter } from '../components/SegmentedFilter';
 import { StatCard } from '../components/StatCard';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
-import { downloadProjectZip } from '../utils/downloadProjectZip';
 
 interface TestCase {
   id: string;
@@ -189,23 +188,9 @@ const LIGHTHOUSE_METRICS = [
 type SectionTab = 'tests' | 'responsive' | 'lighthouse';
 
 export const TestingReportPage: React.FC = () => {
-  const { retryLoad, addToast } = useSkillSwap();
+  const { retryLoad } = useSkillSwap();
   useDocumentTitle('QA Testing & Lighthouse Report');
   const [tab, setTab] = useState<SectionTab>('tests');
-  const [downloading, setDownloading] = useState(false);
-
-  const handleDownload = async () => {
-    if (downloading) return;
-    setDownloading(true);
-    try {
-      const { sizeMb } = await downloadProjectZip();
-      addToast(`Downloaded skillswap-fullstack.zip (${sizeMb} MB)`, 'success');
-    } catch {
-      addToast('Could not generate project ZIP. Please try again.', 'danger');
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   return (
     <div className="py-2">
@@ -219,16 +204,7 @@ export const TestingReportPage: React.FC = () => {
         </div>
         <div className="d-flex flex-wrap gap-2">
           <button type="button" className="btn-ss-outline btn-sm" onClick={() => void retryLoad()}>
-            Re-verify REST Fetch
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownload()}
-            disabled={downloading}
-            className="btn-ss-primary btn-sm"
-          >
-            <i className="bi bi-file-earmark-zip" aria-hidden="true" />
-            {downloading ? 'Preparing ZIP…' : 'Download Updated Project (.zip)'}
+            Re-verify API
           </button>
         </div>
       </div>
@@ -354,18 +330,10 @@ export const TestingReportPage: React.FC = () => {
                 CI/CD workflow and <code>public/404.html</code> client-side route fallback.
               </li>
               <li>
-                <strong>REST JSON Endpoint:</strong> Static REST JSON seed served from{' '}
-                <code>/data/skillswap-data.json</code> with zero external API key exposure.
+                <strong>Backend API:</strong> Full-stack Express + SQLite + WebSocket server running
+                with zero external API key exposure.
               </li>
             </ul>
-            <button
-              type="button"
-              onClick={() => void handleDownload()}
-              disabled={downloading}
-              className="btn-ss-primary btn-sm"
-            >
-              {downloading ? 'Preparing ZIP…' : 'Download Complete Project ZIP'}
-            </button>
           </section>
         </div>
       )}
