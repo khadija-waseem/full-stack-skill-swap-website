@@ -96,6 +96,7 @@ interface SkillSwapContextValue {
   // Skills & Matching
   addSkill: (payload: { type: 'teach' | 'learn'; name: string; level: SkillLevel; category: string }) => Promise<void>;
   removeSkill: (type: 'teach' | 'learn', name: string) => Promise<void>;
+  allMembers: PublicUser[];
   matches: SkillMatch[];
 
   // Sessions & Reviews
@@ -111,7 +112,7 @@ interface SkillSwapContextValue {
   updateSessionStatus: (id: number, status: SessionStatus) => Promise<void>;
   rescheduleSession: (id: number, date: string, time: string, note: string) => Promise<void>;
   cancelSession: (id: number, reason: string) => Promise<void>;
-  addReview: (sessionId: number, stars: number, text: string) => Promise<void>;
+  addReview: (sessionId: number | null, stars: number, text: string, targetUserId?: number) => Promise<void>;
 
   // Messaging & Calling
   contacts: PublicUser[];
@@ -532,10 +533,13 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const applyLivePresence = useCallback(
     (user: PublicUser): PublicUser => {
-      if (onlineSet.has(user.id) && user.availabilityStatus !== 'unavailable') {
-        return { ...user, availabilityStatus: 'online' };
+      if (onlineSet.has(user.id)) {
+        return {
+          ...user,
+          availabilityStatus: user.availabilityStatus === 'unavailable' ? 'unavailable' : 'online',
+        };
       }
-      return user;
+      return { ...user, availabilityStatus: 'offline' };
     },
     [onlineSet]
   );
@@ -745,18 +749,21 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [addToast]
   );
 
-  const matches = useMemo<SkillMatch[]>(() => {
+  const allMembers = useMemo<PublicUser[]>(() => {
     if (!currentUser) return [];
     const blocked = new Set(currentUser.blockedUserIds);
-    return usersWithPresence
-      .filter(
-        (u) =>
-          u.id !== currentUser.id &&
-          u.role === 'user' &&
-          u.active &&
-          !blocked.has(u.id) &&
-          !u.blockedUserIds.includes(currentUser.id)
-      )
+    return usersWithPresence.filter(
+      (u) =>
+        u.id !== currentUser.id &&
+        u.active &&
+        !blocked.has(u.id) &&
+        !u.blockedUserIds.includes(currentUser.id)
+    );
+  }, [usersWithPresence, currentUser]);
+
+  const matches = useMemo<SkillMatch[]>(() => {
+    if (!currentUser) return [];
+    return allMembers
       .map((u) => {
         const a = currentUser.learn
           .map((l) => ({
@@ -788,14 +795,15 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           sharedDays,
         };
       })
-      .filter(
-        (x) =>
-          x.theyTeach &&
-          (currentUser.learn.length === 0 ||
-            currentUser.learn.some((l) => x.teach.some((t) => t.name.toLowerCase() === l.name.toLowerCase())))
-      )
-      .sort((x, y) => (x.mutual !== y.mutual ? (x.mutual ? -1 : 1) : y.score - x.score));
-  }, [usersWithPresence, currentUser]);
+      .sort((x, y) => {
+        if (x.mutual !== y.mutual) return x.mutual ? -1 : 1;
+        if (y.score !== x.score) return y.score - x.score;
+        const xOnline = x.availabilityStatus === 'online' ? 1 : 0;
+        const yOnline = y.availabilityStatus === 'online' ? 1 : 0;
+        if (yOnline !== xOnline) return yOnline - xOnline;
+        return y.rating - x.rating;
+      });
+  }, [allMembers, currentUser]);
 
   const sessions = useMemo<EnrichedSession[]>(() => {
     if (!snapshot || !currentUser) return [];
@@ -891,13 +899,13 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const addReview = useCallback(
-    async (sessionId: number, stars: number, text: string) => {
+    async (sessionId: number | null, stars: number, text: string, targetUserId?: number) => {
       await apiRequest<{ review: ReviewItem }>('/api/reviews', {
         method: 'POST',
-        body: JSON.stringify({ sessionId, stars, text }),
+        body: JSON.stringify({ sessionId, stars, text, targetUserId }),
       });
       await refreshSnapshot();
-      addToast('Review saved', 'success');
+      addToast('Rating saved', 'success');
     },
     [addToast, refreshSnapshot]
   );
@@ -1200,12 +1208,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const resetDemoData = useCallback(async () => {
-    const res = await apiRequest<{ token: string; snapshot: WorkspaceSnapshot }>('/api/admin/reset-seed', {
-      method: 'POST',
-    });
-    setAuthToken(res.token);
-    setSnapshot(res.snapshot);
-    addToast('Database restored to initial seed dataset', 'info');
+    addToast('Sample seed reset is disabled — SkillSwap runs with real users only.', 'info');
   }, [addToast]);
 
   const value: SkillSwapContextValue = {
@@ -1239,6 +1242,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     updateNotificationPrefs,
     addSkill,
     removeSkill,
+    allMembers,
     matches,
     sessions,
     requestSession,

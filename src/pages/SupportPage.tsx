@@ -74,7 +74,7 @@ export const SupportPage: React.FC = () => {
                       className={`form-control ${errors.guestName ? 'is-invalid' : ''}`}
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
-                      placeholder="e.g. Ayesha Noor"
+                      placeholder="Your full name"
                     />
                     {errors.guestName && <div className="invalid-feedback">{errors.guestName}</div>}
                   </div>

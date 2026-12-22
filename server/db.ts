@@ -10,6 +10,7 @@ import type {
   LearningResource,
   NotificationItem,
   NotificationPrefs,
+  PlatformReview,
   PrivacyPrefs,
   PublicUser,
   ReviewItem,
@@ -22,7 +23,6 @@ import type {
 
 const DB_DIR = path.resolve(process.env.DB_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.resolve(process.env.DB_PATH || path.join(DB_DIR, 'skillswap.db'));
-const SEED_PATH = path.resolve(process.cwd(), 'public', 'data', 'skillswap-data.json');
 
 fs.mkdirSync(DB_DIR, { recursive: true });
 
@@ -139,14 +139,23 @@ export function initSchema(): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       to_user_id INTEGER NOT NULL,
       from_user_id INTEGER NOT NULL,
-      session_id INTEGER NOT NULL,
+      session_id INTEGER,
       stars INTEGER NOT NULL CHECK (stars >= 1 AND stars <= 5),
       text TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
-      UNIQUE(session_id, from_user_id),
       FOREIGN KEY (to_user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_reviews_to_user ON reviews(to_user_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS platform_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      author_name TEXT NOT NULL,
+      stars INTEGER NOT NULL CHECK (stars >= 1 AND stars <= 5),
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS transactions (
@@ -233,248 +242,43 @@ export function initSchema(): void {
       created_at TEXT NOT NULL
     );
   `);
-}
 
-interface SeedPayload {
-  users: Array<User & { passwordHash?: string }>;
-  sessions: Array<Omit<SessionRecord, 'date' | 'createdAt'> & { dayOffset: number; createdOffset: number }>;
-  messages: Record<string, Array<{ id: number; from: number; text: string; resourceId?: number; atOffsetMs: number }>>;
-  reviews: Array<Omit<ReviewItem, 'createdAt'> & { dayOffset: number }>;
-  transactions: Array<Omit<CreditTransaction, 'createdAt'> & { dayOffset: number }>;
-  goals: Array<Omit<LearningGoal, 'deadline' | 'createdAt'> & { dayOffset: number; createdOffset: number }>;
-  resources: Array<Omit<LearningResource, 'createdAt'> & { dayOffset: number }>;
-  notifications: Array<Omit<NotificationItem, 'createdAt'> & { dayOffset: number }>;
-  reports: Array<Omit<UserReport, 'createdAt'> & { dayOffset: number }>;
-  tickets: Array<Omit<SupportTicket, 'createdAt' | 'repliedAt'> & { dayOffset: number; repliedOffset?: number }>;
-}
-
-export function seedDatabase(force = false): void {
-  const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number };
-  if (!force && countRow.cnt > 0) return;
-
-  if (!fs.existsSync(SEED_PATH)) {
-    throw new Error(`Seed file not found at ${SEED_PATH}`);
-  }
-
-  const seed = JSON.parse(fs.readFileSync(SEED_PATH, 'utf-8')) as SeedPayload;
-  const now = Date.now();
-
-  db.exec('BEGIN IMMEDIATE;');
+  // Migrate existing DBs where reviews.session_id may have been NOT NULL
   try {
-    if (force) {
+    const info = db.prepare('PRAGMA table_info(reviews)').all() as Array<{
+      name: string;
+      notnull: number;
+    }>;
+    const sessionCol = info.find((c) => c.name === 'session_id');
+    if (sessionCol && sessionCol.notnull === 1) {
       db.exec(`
-        DELETE FROM auth_sessions;
-        DELETE FROM reviews;
-        DELETE FROM messages;
-        DELETE FROM transactions;
-        DELETE FROM goals;
-        DELETE FROM resources;
-        DELETE FROM notifications;
-        DELETE FROM reports;
-        DELETE FROM tickets;
-        DELETE FROM sessions;
-        DELETE FROM users;
+        BEGIN IMMEDIATE;
+        CREATE TABLE reviews_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          to_user_id INTEGER NOT NULL,
+          from_user_id INTEGER NOT NULL,
+          session_id INTEGER,
+          stars INTEGER NOT NULL CHECK (stars >= 1 AND stars <= 5),
+          text TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (to_user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        INSERT INTO reviews_new (id, to_user_id, from_user_id, session_id, stars, text, created_at)
+        SELECT id, to_user_id, from_user_id, session_id, stars, text, created_at FROM reviews;
+        DROP TABLE reviews;
+        ALTER TABLE reviews_new RENAME TO reviews;
+        CREATE INDEX IF NOT EXISTS idx_reviews_to_user ON reviews(to_user_id, id DESC);
+        COMMIT;
       `);
     }
-
-    const insertUser = db.prepare(`
-      INSERT INTO users (
-        id, name, email, password_hash, bio, role, active, email_verified,
-        verification_code, credits, teach_json, learn_json, days_json, time_slots_json,
-        availability_status, privacy_json, notification_prefs_json, blocked_user_ids_json, joined_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const u of seed.users) {
-      const rawPw = u.passwordHash?.startsWith('plain_init$')
-        ? u.passwordHash.slice('plain_init$'.length)
-        : crypto.randomBytes(16).toString('hex');
-      insertUser.run(
-        u.id,
-        u.name,
-        u.email.toLowerCase(),
-        hashPassword(rawPw),
-        u.bio || '',
-        u.role === 'admin' ? 'admin' : 'user',
-        u.active ? 1 : 0,
-        u.emailVerified ? 1 : 0,
-        null,
-        u.credits ?? 3,
-        JSON.stringify(u.teach || []),
-        JSON.stringify(u.learn || []),
-        JSON.stringify(u.days || []),
-        JSON.stringify(u.timeSlots || []),
-        u.availabilityStatus || 'online',
-        JSON.stringify(u.privacy),
-        JSON.stringify(u.notificationPrefs),
-        JSON.stringify(u.blockedUserIds || []),
-        u.joinedAt || dayFromOffset(0)
-      );
+  } catch {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // Ignore rollback error if no active transaction
     }
-
-    const insertSession = db.prepare(`
-      INSERT INTO sessions (
-        id, teacher_id, learner_id, skill, date, time, duration_mins, notes,
-        exchange_mode, status, created_by, cancel_reason, rescheduled_from, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const s of seed.sessions) {
-      insertSession.run(
-        s.id,
-        s.teacherId,
-        s.learnerId,
-        s.skill,
-        dayFromOffset(s.dayOffset),
-        s.time,
-        s.durationMins || 60,
-        s.notes || '',
-        s.exchangeMode || 'mutual',
-        s.status,
-        s.by,
-        s.cancelReason ?? null,
-        s.rescheduledFrom ?? null,
-        dayFromOffset(s.createdOffset)
-      );
-    }
-
-    const insertMessage = db.prepare(`
-      INSERT INTO messages (id, thread_key, sender_id, recipient_id, text, resource_id, created_at_ms)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const [key, list] of Object.entries(seed.messages)) {
-      const [idA, idB] = key.split('-').map(Number);
-      for (const m of list) {
-        const recipient = m.from === idA ? idB : idA;
-        insertMessage.run(m.id, threadKey(idA, idB), m.from, recipient, m.text, m.resourceId ?? null, now + m.atOffsetMs);
-      }
-    }
-
-    const insertReview = db.prepare(`
-      INSERT INTO reviews (id, to_user_id, from_user_id, session_id, stars, text, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const r of seed.reviews) {
-      insertReview.run(r.id, r.to, r.from, r.session, r.stars, r.text, dayFromOffset(r.dayOffset));
-    }
-
-    const insertTx = db.prepare(`
-      INSERT INTO transactions (id, user_id, type, amount, balance_after, skill, partner_name, session_id, description, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const t of seed.transactions) {
-      insertTx.run(
-        t.id,
-        t.userId,
-        t.type,
-        t.amount,
-        t.balanceAfter,
-        t.skill,
-        t.partnerName,
-        t.sessionId ?? null,
-        t.description,
-        dayFromOffset(t.dayOffset)
-      );
-    }
-
-    const insertGoal = db.prepare(`
-      INSERT INTO goals (id, user_id, skill, target_level, target_sessions, completed_sessions, deadline, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const g of seed.goals) {
-      insertGoal.run(
-        g.id,
-        g.userId,
-        g.skill,
-        g.targetLevel,
-        g.targetSessions,
-        g.completedSessions,
-        dayFromOffset(g.dayOffset),
-        g.notes || '',
-        dayFromOffset(g.createdOffset)
-      );
-    }
-
-    const insertResource = db.prepare(`
-      INSERT INTO resources (id, owner_id, owner_name, shared_with_id, shared_with_name, title, type, skill, url, content, file_name, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const r of seed.resources) {
-      insertResource.run(
-        r.id,
-        r.ownerId,
-        r.ownerName,
-        r.sharedWithId ?? null,
-        r.sharedWithName,
-        r.title,
-        r.type,
-        r.skill,
-        r.url ?? null,
-        r.content || '',
-        r.fileName ?? null,
-        dayFromOffset(r.dayOffset)
-      );
-    }
-
-    const insertNotif = db.prepare(`
-      INSERT INTO notifications (id, user_id, category, title, message, link_view, is_read, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const n of seed.notifications) {
-      insertNotif.run(n.id, n.userId, n.category, n.title, n.message, n.linkView, n.read ? 1 : 0, dayFromOffset(n.dayOffset));
-    }
-
-    const insertReport = db.prepare(`
-      INSERT INTO reports (id, reporter_id, reporter_name, reported_user_id, reported_user_name, reason, details, status, admin_note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const r of seed.reports) {
-      insertReport.run(
-        r.id,
-        r.reporterId,
-        r.reporterName,
-        r.reportedUserId,
-        r.reportedUserName,
-        r.reason,
-        r.details || '',
-        r.status,
-        r.adminNote ?? null,
-        dayFromOffset(r.dayOffset)
-      );
-    }
-
-    const insertTicket = db.prepare(`
-      INSERT INTO tickets (id, user_id, user_name, user_email, category, subject, message, status, admin_reply, replied_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const t of seed.tickets) {
-      insertTicket.run(
-        t.id,
-        t.userId,
-        t.userName,
-        t.userEmail || '',
-        t.category,
-        t.subject,
-        t.message,
-        t.status,
-        t.adminReply ?? null,
-        t.repliedOffset !== undefined ? dayFromOffset(t.repliedOffset) : null,
-        dayFromOffset(t.dayOffset)
-      );
-    }
-
-    db.exec('COMMIT;');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
   }
 }
 
@@ -665,6 +469,17 @@ export function mapTicketRow(row: Record<string, unknown>): SupportTicket {
   };
 }
 
+export function mapPlatformReviewRow(row: Record<string, unknown>): PlatformReview {
+  return {
+    id: Number(row.id),
+    userId: row.user_id !== null && row.user_id !== undefined ? Number(row.user_id) : null,
+    authorName: String(row.author_name),
+    stars: Number(row.stars),
+    comment: String(row.comment || ''),
+    createdAt: String(row.created_at),
+  };
+}
+
 export function getPublicUser(userId: number, onlineIds?: Set<number>): PublicUser | null {
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
   if (!row) return null;
@@ -673,9 +488,14 @@ export function getPublicUser(userId: number, onlineIds?: Set<number>): PublicUs
 
 export function buildPublicUser(row: UserRow, onlineIds?: Set<number>): PublicUser {
   const user = mapUserRow(row);
-  if (onlineIds?.has(user.id) && user.availabilityStatus !== 'unavailable') {
-    user.availabilityStatus = 'online';
+  // STRICT REAL-TIME PRESENCE:
+  // Only show 'online' (or 'unavailable' if user toggled busy) when ACTUALLY connected via WebSocket!
+  if (onlineIds?.has(user.id)) {
+    user.availabilityStatus = user.availabilityStatus === 'unavailable' ? 'unavailable' : 'online';
+  } else {
+    user.availabilityStatus = 'offline';
   }
+
   const reviewRows = db
     .prepare(
       `SELECT r.id, r.to_user_id, r.from_user_id, r.session_id, r.stars, r.text, r.created_at, u.name AS from_name
@@ -691,7 +511,7 @@ export function buildPublicUser(row: UserRow, onlineIds?: Set<number>): PublicUs
     to: Number(r.to_user_id),
     from: Number(r.from_user_id),
     fromName: r.from_name ? String(r.from_name) : 'Member',
-    session: Number(r.session_id),
+    session: r.session_id !== null && r.session_id !== undefined ? Number(r.session_id) : null,
     stars: Number(r.stars),
     text: String(r.text || ''),
     createdAt: String(r.created_at),
@@ -763,5 +583,5 @@ export function sanitizeUrl(raw?: string | null): string | null {
   }
 }
 
+// Keep database strictly real-users-only (no dummy accounts or fake reviews seeded)
 initSchema();
-seedDatabase(false);

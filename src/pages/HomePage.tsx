@@ -1,7 +1,19 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
+import type { PlatformReview } from '../types/skillswap';
+import { apiRequest } from '../utils/api';
+
+interface PublicStats {
+  members: number;
+  sessions: number;
+  resources: number;
+  onlineNow: number;
+  ratingCount: number;
+  ratingAverage: number;
+  recentRatings: PlatformReview[];
+}
 
 const STEPS = [
   {
@@ -26,7 +38,7 @@ const STEPS = [
     num: '04',
     icon: 'bi-graph-up-arrow',
     title: 'Track Progress & Grow',
-    text: 'Complete sessions to earn credits, collect verified reviews, and reach your learning milestones.',
+    text: 'Complete sessions to earn credits, collect real peer ratings, and reach your learning milestones.',
   },
 ];
 
@@ -54,7 +66,7 @@ const FEATURES = [
   {
     icon: 'bi-shield-check',
     title: 'Verified Profiles & Safety Controls',
-    text: 'Email verification, peer reviews, availability status, and user reporting keep the community trustworthy.',
+    text: 'Email verification, live presence status, peer ratings, and user reporting keep the community trustworthy.',
   },
   {
     icon: 'bi-award',
@@ -64,12 +76,92 @@ const FEATURES = [
 ];
 
 export const HomePage: React.FC = () => {
-  const { currentUser } = useSkillSwap();
+  const { currentUser, addToast } = useSkillSwap();
   useDocumentTitle('Peer-to-Peer Skill Exchange');
+
+  const [stats, setStats] = useState<PublicStats | null>(null);
+  const [reviews, setReviews] = useState<PlatformReview[]>([]);
+  const [ratingAvg, setRatingAvg] = useState(0);
+  const [ratingCount, setRatingCount] = useState(0);
+
+  const [authorName, setAuthorName] = useState('');
+  const [stars, setStars] = useState(5);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewSaved, setReviewSaved] = useState(false);
+
+  const loadCommunityData = useCallback(async () => {
+    try {
+      const [statsRes, revRes] = await Promise.all([
+        apiRequest<PublicStats>('/api/public/stats'),
+        apiRequest<{ count: number; average: number; reviews: PlatformReview[] }>('/api/platform-reviews'),
+      ]);
+      setStats(statsRes);
+      setReviews(revRes.reviews);
+      setRatingAvg(revRes.average);
+      setRatingCount(revRes.count);
+    } catch {
+      // Keep UI clean if backend is still initializing
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCommunityData();
+  }, [loadCommunityData]);
+
+  const handleSubmitExperience = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewError('');
+    setReviewSaved(false);
+    const nameToSend = currentUser ? currentUser.name : authorName.trim();
+    if (nameToSend.length < 2) {
+      setReviewError('Please enter your name (at least 2 characters).');
+      return;
+    }
+    if (comment.trim().length < 5) {
+      setReviewError('Please write a short comment (at least 5 characters).');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ review: PlatformReview; count: number; average: number }>(
+        '/api/platform-reviews',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            authorName: nameToSend,
+            stars,
+            comment: comment.trim(),
+          }),
+        }
+      );
+      setRatingCount(res.count);
+      setRatingAvg(res.average);
+      setReviews((prev) => [res.review, ...prev.filter((r) => r.id !== res.review.id)]);
+      setStats((prev) =>
+        prev
+          ? {
+              ...prev,
+              ratingCount: res.count,
+              ratingAverage: res.average,
+            }
+          : prev
+      );
+      setComment('');
+      if (!currentUser) setAuthorName('');
+      setReviewSaved(true);
+      addToast('Thank you for rating your experience!', 'success');
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to save your rating right now.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="py-2">
-      <section className="ss-card p-4 p-lg-5 mb-5" aria-labelledby="hero-heading">
+      <section className="ss-card p-4 p-lg-5 mb-4" aria-labelledby="hero-heading">
         <div className="row g-4 align-items-stretch">
           <div className="col-lg-6 d-flex flex-column justify-content-center">
             <div className="small fw-semibold text-primary mb-2">Peer-to-Peer Learning Network</div>
@@ -81,8 +173,9 @@ export const HomePage: React.FC = () => {
               Your knowledge is your <span style={{ color: 'var(--ss-brand)' }}>currency</span>
             </h1>
             <p className="text-secondary fs-5 mb-4">
-              Teach what you know and learn what you need. SkillSwap connects verified learners and
-              mentors to exchange sessions directly or through non-monetary time credits.
+              Teach what you know and learn what you need. SkillSwap connects real registered
+              learners and mentors to exchange sessions directly or through non-monetary time
+              credits.
             </p>
             <div className="d-flex flex-wrap gap-3">
               {currentUser ? (
@@ -103,9 +196,9 @@ export const HomePage: React.FC = () => {
             <div className="d-flex flex-wrap gap-3 text-muted small mt-4 pt-3 border-top">
               <span>Zero tuition fees</span>
               <span aria-hidden="true">·</span>
-              <span>Mutual &amp; credit-based swaps</span>
+              <span>Real members only</span>
               <span aria-hidden="true">·</span>
-              <span>Email-verified profiles</span>
+              <span>Live online status</span>
             </div>
           </div>
 
@@ -120,6 +213,32 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="ss-grid-4 mb-5" aria-label="Live community overview">
+        <article className="ss-card">
+          <div className="small text-muted mb-1">Registered Members</div>
+          <div className="h3 fw-bold ss-mono mb-0">{stats ? stats.members : 0}</div>
+        </article>
+        <article className="ss-card">
+          <div className="small text-muted mb-1">Online Right Now</div>
+          <div className="h3 fw-bold ss-mono text-success mb-0">{stats ? stats.onlineNow : 0}</div>
+        </article>
+        <article className="ss-card">
+          <div className="small text-muted mb-1">Sessions Scheduled</div>
+          <div className="h3 fw-bold ss-mono mb-0">{stats ? stats.sessions : 0}</div>
+        </article>
+        <article className="ss-card">
+          <div className="small text-muted mb-1">Community Rating</div>
+          <div className="h3 fw-bold ss-mono mb-0">
+            {ratingCount > 0 ? `${ratingAvg}/5` : 'No ratings'}
+          </div>
+          {ratingCount > 0 && (
+            <div className="small text-muted">
+              Based on {ratingCount} {ratingCount === 1 ? 'review' : 'reviews'}
+            </div>
+          )}
+        </article>
       </section>
 
       <section className="mb-5" aria-labelledby="steps-heading">
@@ -199,15 +318,135 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
+      <section className="mb-5" aria-labelledby="experience-heading">
+        <div className="row g-4">
+          <div className="col-lg-5">
+            <article className="ss-card h-100">
+              <h2 id="experience-heading" className="h4 fw-bold mb-1">
+                Rate Your Experience
+              </h2>
+              <p className="small text-muted mb-3">
+                Share honest feedback about SkillSwap. Every rating here comes directly from real
+                visitors and members.
+              </p>
+
+              {reviewSaved && (
+                <div className="alert alert-success small py-2" role="status">
+                  Your experience rating has been saved. Thank you!
+                </div>
+              )}
+              {reviewError && (
+                <div className="alert alert-danger small py-2" role="alert">
+                  {reviewError}
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleSubmitExperience(e)} noValidate className="d-grid gap-3">
+                {!currentUser && (
+                  <div>
+                    <label htmlFor="expName" className="form-label small fw-semibold">
+                      Your Name
+                    </label>
+                    <input
+                      id="expName"
+                      type="text"
+                      className="form-control"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                      placeholder="Enter your name"
+                      required
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <span className="form-label small fw-semibold d-block mb-1">Your Rating</span>
+                  <div className="d-flex flex-wrap gap-2" role="group" aria-label="Choose rating stars">
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={`btn btn-sm ${value <= stars ? 'btn-warning' : 'btn-outline-secondary'}`}
+                        onClick={() => setStars(value)}
+                        aria-pressed={value === stars}
+                        aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
+                      >
+                        ★ {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="expComment" className="form-label small fw-semibold">
+                    Your Experience
+                  </label>
+                  <textarea
+                    id="expComment"
+                    className="form-control"
+                    rows={3}
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="What did you like or what can we improve?"
+                    required
+                  />
+                </div>
+
+                <button type="submit" className="btn-ss-primary" disabled={submitting}>
+                  {submitting ? 'Submitting…' : 'Submit Experience Rating'}
+                </button>
+              </form>
+            </article>
+          </div>
+
+          <div className="col-lg-7">
+            <article className="ss-card h-100">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h2 className="h4 fw-bold mb-0">Community Feedback</h2>
+                <span className="small text-muted ss-mono">
+                  {ratingCount > 0
+                    ? `${ratingAvg}/5 average (${ratingCount})`
+                    : '0 reviews yet'}
+                </span>
+              </div>
+
+              {reviews.length ? (
+                <div className="d-grid gap-2">
+                  {reviews.slice(0, 6).map((r) => (
+                    <div key={r.id} className="p-3 border rounded-3">
+                      <div className="d-flex justify-content-between align-items-center gap-2 mb-1">
+                        <div>
+                          <strong className="small me-2">{r.authorName}</strong>
+                          <span className="text-warning small" aria-label={`${r.stars} out of 5 stars`}>
+                            {'★'.repeat(r.stars)}
+                            {'☆'.repeat(5 - r.stars)}
+                          </span>
+                        </div>
+                        <span className="small text-muted ss-mono">{r.createdAt}</span>
+                      </div>
+                      <p className="small text-secondary mb-0">{r.comment}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-4 border rounded-3 text-center text-muted small">
+                  No experience ratings yet. Be the first visitor or member to share your feedback.
+                </div>
+              )}
+            </article>
+          </div>
+        </div>
+      </section>
+
       <section className="ss-card p-4 p-lg-5" aria-labelledby="cta-heading">
         <div className="row g-3 align-items-center">
           <div className="col-lg-8">
             <h2 id="cta-heading" className="h3 fw-bold mb-1">
-              Ali teaches Python. Sara teaches Graphic Design.
+              Share what you know. Learn what you need.
             </h2>
             <p className="text-secondary mb-0">
-              SkillSwap matches complementary learners and awards virtual credits whenever you mentor
-              others.
+              Create your real account to list your skills, see live online members, and earn
+              credits whenever you help someone learn.
             </p>
           </div>
           <div className="col-lg-4 text-lg-end">

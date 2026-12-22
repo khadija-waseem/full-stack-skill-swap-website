@@ -31,9 +31,18 @@ export interface ReviewItem {
   to: number;
   from: number;
   fromName?: string;
-  session: number;
+  session: number | null;
   stars: number;
   text: string;
+  createdAt: string;
+}
+
+export interface PlatformReview {
+  id: number;
+  userId: number | null;
+  authorName: string;
+  stars: number;
+  comment: string;
   createdAt: string;
 }
 

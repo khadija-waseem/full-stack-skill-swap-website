@@ -28,13 +28,13 @@ import {
   mapGoalRow,
   mapMessageRow,
   mapNotifRow,
+  mapPlatformReviewRow,
   mapReportRow,
   mapResourceRow,
   mapSessionRow,
   mapTicketRow,
   mapTxRow,
   sanitizeUrl,
-  seedDatabase,
   threadKey,
   verifyPassword,
   type UserRow,
@@ -193,10 +193,108 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/public/stats', (_req, res) => {
-  const members = (db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'user' AND active = 1").get() as { cnt: number }).cnt;
+  const members = (db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE active = 1").get() as { cnt: number }).cnt;
   const sessions = (db.prepare('SELECT COUNT(*) AS cnt FROM sessions').get() as { cnt: number }).cnt;
   const resources = (db.prepare('SELECT COUNT(*) AS cnt FROM resources').get() as { cnt: number }).cnt;
-  res.json({ members, sessions, resources, onlineNow: getOnlineUserIds().size });
+  const ratingAgg = db
+    .prepare('SELECT COUNT(*) AS cnt, AVG(stars) AS avgStars FROM platform_reviews')
+    .get() as { cnt: number; avgStars: number | null };
+  const recentRows = db
+    .prepare('SELECT * FROM platform_reviews ORDER BY id DESC LIMIT 6')
+    .all() as Array<Record<string, unknown>>;
+  res.json({
+    members,
+    sessions,
+    resources,
+    onlineNow: getOnlineUserIds().size,
+    ratingCount: Number(ratingAgg?.cnt || 0),
+    ratingAverage: ratingAgg?.cnt ? Number(Number(ratingAgg.avgStars || 0).toFixed(1)) : 0,
+    recentRatings: recentRows.map(mapPlatformReviewRow),
+  });
+});
+
+app.get('/api/platform-reviews', (_req, res) => {
+  const ratingAgg = db
+    .prepare('SELECT COUNT(*) AS cnt, AVG(stars) AS avgStars FROM platform_reviews')
+    .get() as { cnt: number; avgStars: number | null };
+  const rows = db
+    .prepare('SELECT * FROM platform_reviews ORDER BY id DESC LIMIT 50')
+    .all() as Array<Record<string, unknown>>;
+  res.json({
+    count: Number(ratingAgg?.cnt || 0),
+    average: ratingAgg?.cnt ? Number(Number(ratingAgg.avgStars || 0).toFixed(1)) : 0,
+    reviews: rows.map(mapPlatformReviewRow),
+  });
+});
+
+app.post('/api/platform-reviews', attachOptionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  if (!checkRateLimit(`plrev:${getClientIp(req)}`, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many rating submissions. Please wait a minute.' });
+    return;
+  }
+  const user = req.authUser;
+  const stars = Math.round(Number(req.body?.stars));
+  const authorName = user
+    ? user.name
+    : String(req.body?.authorName ?? '').trim().slice(0, 80);
+  const comment = String(req.body?.comment ?? '').trim().slice(0, 600);
+
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+    res.status(400).json({ error: 'Please select a star rating between 1 and 5.' });
+    return;
+  }
+  if (authorName.length < 2) {
+    res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+    return;
+  }
+  if (comment.length < 5) {
+    res.status(400).json({ error: 'Please write a short comment (at least 5 characters).' });
+    return;
+  }
+
+  const createdAt = dayFromOffset(0);
+  let savedId = 0;
+
+  // Logged-in users update their own experience review rather than duplicating spam
+  if (user) {
+    const existing = db
+      .prepare('SELECT id FROM platform_reviews WHERE user_id = ? ORDER BY id DESC LIMIT 1')
+      .get(user.id) as { id: number } | undefined;
+    if (existing) {
+      db.prepare('UPDATE platform_reviews SET author_name = ?, stars = ?, comment = ?, created_at = ? WHERE id = ?').run(
+        authorName,
+        stars,
+        comment,
+        createdAt,
+        existing.id
+      );
+      savedId = existing.id;
+    }
+  }
+
+  if (!savedId) {
+    const result = db
+      .prepare(
+        'INSERT INTO platform_reviews (user_id, author_name, stars, comment, created_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(user ? user.id : null, authorName, stars, comment, createdAt);
+    savedId = Number(result.lastInsertRowid);
+  }
+
+  const row = db
+    .prepare('SELECT * FROM platform_reviews WHERE id = ?')
+    .get(savedId) as Record<string, unknown>;
+  const review = mapPlatformReviewRow(row);
+  const ratingAgg = db
+    .prepare('SELECT COUNT(*) AS cnt, AVG(stars) AS avgStars FROM platform_reviews')
+    .get() as { cnt: number; avgStars: number | null };
+  const payload = {
+    review,
+    count: Number(ratingAgg?.cnt || 0),
+    average: ratingAgg?.cnt ? Number(Number(ratingAgg.avgStars || 0).toFixed(1)) : 0,
+  };
+  broadcastAll('platform:review', payload);
+  res.status(201).json(payload);
 });
 
 // Full-stack project ZIP download endpoint
@@ -249,32 +347,48 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   const today = dayFromOffset(0);
   const passwordHash = hashPassword(password);
   const code = String(crypto.randomInt(100000, 999999));
+  const configuredAdminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 
-  const result = db
-    .prepare(
-      `INSERT INTO users (
-        name, email, password_hash, bio, role, active, email_verified, verification_code,
-        credits, teach_json, learn_json, days_json, time_slots_json, availability_status,
-        privacy_json, notification_prefs_json, blocked_user_ids_json, joined_at
-      ) VALUES (?, ?, ?, '', 'user', 1, 0, ?, 3, '[]', '[]', ?, ?, 'online', ?, ?, '[]', ?)`
-    )
-    .run(
-      name,
-      email,
-      passwordHash,
-      code,
-      JSON.stringify(['Mon', 'Wed', 'Fri']),
-      JSON.stringify(['Evening (18:00-21:00)']),
-      JSON.stringify(DEFAULT_PRIVACY),
-      JSON.stringify(DEFAULT_NOTIF_PREFS),
-      today
-    );
+  let userId = 0;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const adminCount = (db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'").get() as { cnt: number }).cnt;
+    const role: 'admin' | 'user' =
+      (configuredAdminEmail && email === configuredAdminEmail) || (!configuredAdminEmail && adminCount === 0)
+        ? 'admin'
+        : 'user';
 
-  const userId = Number(result.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO transactions (user_id, type, amount, balance_after, skill, partner_name, description, created_at)
-     VALUES (?, 'welcome_bonus', 3, 3, 'Welcome Bonus', 'SkillSwap', 'Starting virtual credits for new members', ?)`
-  ).run(userId, today);
+    const result = db
+      .prepare(
+        `INSERT INTO users (
+          name, email, password_hash, bio, role, active, email_verified, verification_code,
+          credits, teach_json, learn_json, days_json, time_slots_json, availability_status,
+          privacy_json, notification_prefs_json, blocked_user_ids_json, joined_at
+        ) VALUES (?, ?, ?, '', ?, 1, 0, ?, 3, '[]', '[]', ?, ?, 'online', ?, ?, '[]', ?)`
+      )
+      .run(
+        name,
+        email,
+        passwordHash,
+        role,
+        code,
+        JSON.stringify(['Mon', 'Wed', 'Fri']),
+        JSON.stringify(['Evening (18:00-21:00)']),
+        JSON.stringify(DEFAULT_PRIVACY),
+        JSON.stringify(DEFAULT_NOTIF_PREFS),
+        today
+      );
+
+    userId = Number(result.lastInsertRowid);
+    db.prepare(
+      `INSERT INTO transactions (user_id, type, amount, balance_after, skill, partner_name, description, created_at)
+       VALUES (?, 'welcome_bonus', 3, 3, 'Welcome Bonus', 'SkillSwap', 'Starting virtual credits for new members', ?)`
+    ).run(userId, today);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
 
   const token = issueSession(userId);
   setSessionCookie(req, res, token);
@@ -782,45 +896,104 @@ app.post('/api/sessions/:id/cancel', requireAuth, (req: AuthenticatedRequest, re
 
 app.post('/api/reviews', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const user = req.authUser!;
-  const sessionId = Number(req.body?.sessionId);
+  const rawSessionId = req.body?.sessionId;
+  const sessionId =
+    rawSessionId !== null && rawSessionId !== undefined && rawSessionId !== ''
+      ? Number(rawSessionId)
+      : null;
+  const rawTargetUserId = req.body?.targetUserId;
+  const targetUserId =
+    rawTargetUserId !== null && rawTargetUserId !== undefined && rawTargetUserId !== ''
+      ? Number(rawTargetUserId)
+      : null;
   const stars = Math.round(Number(req.body?.stars));
   const text = String(req.body?.text ?? '').trim().slice(0, 600);
 
-  if (!Number.isInteger(sessionId) || stars < 1 || stars > 5) {
-    res.status(400).json({ error: 'Valid session and rating (1-5) are required.' });
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+    res.status(400).json({ error: 'Please select a valid rating between 1 and 5 stars.' });
     return;
   }
 
-  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId) as Record<string, unknown> | undefined;
-  if (!s) {
-    res.status(404).json({ error: 'Session not found.' });
-    return;
-  }
-  const teacherId = Number(s.teacher_id);
-  const learnerId = Number(s.learner_id);
-  if (teacherId !== user.id && learnerId !== user.id) {
-    res.status(403).json({ error: 'You are not a participant in this session.' });
-    return;
-  }
-
-  const existing = db
-    .prepare('SELECT id FROM reviews WHERE session_id = ? AND from_user_id = ?')
-    .get(sessionId, user.id);
-  if (existing) {
-    res.status(409).json({ error: 'You have already reviewed this session.' });
-    return;
-  }
-
-  const toUserId = teacherId === user.id ? learnerId : teacherId;
+  let toUserId = 0;
+  let skillLabel = 'your overall experience';
   const createdAt = dayFromOffset(0);
-  const result = db
-    .prepare(
-      'INSERT INTO reviews (to_user_id, from_user_id, session_id, stars, text, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    )
-    .run(toUserId, user.id, sessionId, stars, text, createdAt);
+  let reviewId = 0;
+
+  if (sessionId !== null) {
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      res.status(400).json({ error: 'Invalid session ID.' });
+      return;
+    }
+    const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId) as Record<string, unknown> | undefined;
+    if (!s) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    const teacherId = Number(s.teacher_id);
+    const learnerId = Number(s.learner_id);
+    if (teacherId !== user.id && learnerId !== user.id) {
+      res.status(403).json({ error: 'You are not a participant in this session.' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id FROM reviews WHERE session_id = ? AND from_user_id = ?')
+      .get(sessionId, user.id);
+    if (existing) {
+      res.status(409).json({ error: 'You have already reviewed this session.' });
+      return;
+    }
+    toUserId = teacherId === user.id ? learnerId : teacherId;
+    skillLabel = String(s.skill);
+
+    const result = db
+      .prepare(
+        'INSERT INTO reviews (to_user_id, from_user_id, session_id, stars, text, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(toUserId, user.id, sessionId, stars, text, createdAt);
+    reviewId = Number(result.lastInsertRowid);
+  } else {
+    // Direct member experience rating (updates caller's existing direct rating to prevent duplicates)
+    if (!targetUserId || !Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'A valid member or session is required to submit a rating.' });
+      return;
+    }
+    if (targetUserId === user.id) {
+      res.status(400).json({ error: 'You cannot rate your own account.' });
+      return;
+    }
+    const targetRow = db.prepare('SELECT id, active FROM users WHERE id = ?').get(targetUserId) as
+      | { id: number; active: number }
+      | undefined;
+    if (!targetRow || !targetRow.active) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    toUserId = targetUserId;
+
+    const existingDirect = db
+      .prepare('SELECT id FROM reviews WHERE to_user_id = ? AND from_user_id = ? AND session_id IS NULL')
+      .get(toUserId, user.id) as { id: number } | undefined;
+
+    if (existingDirect) {
+      db.prepare('UPDATE reviews SET stars = ?, text = ?, created_at = ? WHERE id = ?').run(
+        stars,
+        text,
+        createdAt,
+        existingDirect.id
+      );
+      reviewId = existingDirect.id;
+    } else {
+      const result = db
+        .prepare(
+          'INSERT INTO reviews (to_user_id, from_user_id, session_id, stars, text, created_at) VALUES (?, ?, NULL, ?, ?, ?)'
+        )
+        .run(toUserId, user.id, stars, text, createdAt);
+      reviewId = Number(result.lastInsertRowid);
+    }
+  }
 
   const review = {
-    id: Number(result.lastInsertRowid),
+    id: reviewId,
     to: toUserId,
     from: user.id,
     fromName: user.name,
@@ -833,8 +1006,8 @@ app.post('/api/reviews', requireAuth, (req: AuthenticatedRequest, res: Response)
   const notif = createNotification(
     toUserId,
     'review',
-    'New review received',
-    `${user.name} rated your ${String(s.skill)} session ${stars}/5.`,
+    'New rating received',
+    `${user.name} rated ${skillLabel} ${stars}/5.`,
     '/profile'
   );
 
@@ -1266,13 +1439,10 @@ app.post('/api/admin/tickets/:id/respond', requireAdmin, (req: AuthenticatedRequ
   res.json({ ticket });
 });
 
-app.post('/api/admin/reset-seed', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
-  seedDatabase(true);
-  const token = issueSession(1);
-  setSessionCookie(req, res, token);
-  const snapshot = loadWorkspaceSnapshot(1, getOnlineUserIds());
-  broadcastAll('workspace:reset', {});
-  res.json({ token, snapshot });
+app.post('/api/admin/reset-seed', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  res.status(410).json({
+    error: 'Sample seed data is disabled. SkillSwap runs exclusively with real registered users.',
+  });
 });
 
 // Unknown API routes return JSON 404

@@ -48,13 +48,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const fillDemo = (demoEmail: string, demoPassword: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setFieldErrors({});
-    setFormError('');
-  };
-
   return (
     <div className="row justify-content-center py-4">
       <div className="col-lg-5">
@@ -121,38 +114,6 @@ export const LoginPage: React.FC = () => {
               {submitting ? 'Signing In…' : 'Sign In'}
             </button>
           </form>
-
-          <details className="mt-4 pt-3 border-top small">
-            <summary className="fw-semibold text-secondary" style={{ cursor: 'pointer' }}>
-              Existing member &amp; administrator quick sign-in
-            </summary>
-            <div className="mt-2 p-3 rounded bg-light border d-grid gap-2">
-              <div className="d-flex justify-content-between align-items-center gap-2">
-                <div>
-                  <strong>Member:</strong> <span className="ss-mono">ali.raza@skillswap.pk</span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-primary"
-                  onClick={() => fillDemo('ali.raza@skillswap.pk', 'SkillSwap@2026')}
-                >
-                  Fill Member
-                </button>
-              </div>
-              <div className="d-flex justify-content-between align-items-center gap-2">
-                <div>
-                  <strong>Admin:</strong> <span className="ss-mono">admin@skillswap.pk</span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary"
-                  onClick={() => fillDemo('admin@skillswap.pk', 'Admin@2026')}
-                >
-                  Fill Admin
-                </button>
-              </div>
-            </div>
-          </details>
 
           <div className="text-center mt-4 small text-muted">
             New to SkillSwap? <Link to="/register">Create an account</Link>
@@ -247,7 +208,7 @@ export const RegisterPage: React.FC = () => {
                   setName(e.target.value);
                   if (errors.name) setErrors((p) => ({ ...p, name: '' }));
                 }}
-                placeholder="e.g. Ali Raza"
+                placeholder="Your full name"
                 aria-invalid={Boolean(errors.name)}
                 aria-describedby={errors.name ? 'regNameErr' : undefined}
                 required

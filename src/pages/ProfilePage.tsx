@@ -85,8 +85,15 @@ export const ProfilePage: React.FC = () => {
                   )}
                 </h2>
                 <div className="small text-muted">{currentUser.email}</div>
-                <span className="text-warning">{starsDisplay}</span>{' '}
-                <small>{currentUser.rating || 'New'}</small>
+                {currentUser.reviewCount > 0 ? (
+                  <>
+                    <span className="text-warning">{starsDisplay}</span>{' '}
+                    <small className="fw-semibold ss-mono">{currentUser.rating}</small>{' '}
+                    <small className="text-muted">({currentUser.reviewCount})</small>
+                  </>
+                ) : (
+                  <small className="text-muted">No ratings yet</small>
+                )}
               </div>
             </div>
 

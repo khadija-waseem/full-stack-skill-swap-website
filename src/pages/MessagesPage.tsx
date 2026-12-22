@@ -10,6 +10,7 @@ export const MessagesPage: React.FC = () => {
   const {
     currentUser,
     contacts,
+    allMembers,
     resources,
     onlineUserIds,
     getThread,
@@ -23,7 +24,13 @@ export const MessagesPage: React.FC = () => {
 
   const [searchParams] = useSearchParams();
   const requestedId = Number(searchParams.get('with'));
-  const activePartner = contacts.find((c) => c.id === requestedId) || contacts[0] || null;
+  const directTarget =
+    requestedId && !contacts.some((c) => c.id === requestedId)
+      ? allMembers.find((m) => m.id === requestedId) || null
+      : null;
+  const visibleContacts = directTarget ? [directTarget, ...contacts] : contacts;
+  const activePartner =
+    visibleContacts.find((c) => c.id === requestedId) || visibleContacts[0] || null;
 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -110,8 +117,8 @@ export const MessagesPage: React.FC = () => {
       <div className="row g-3">
         <aside className="col-md-4" aria-label="Partner conversations">
           <div className="ss-card p-3 h-100">
-            {contacts.length ? (
-              contacts.map((c) => (
+            {visibleContacts.length ? (
+              visibleContacts.map((c) => (
                 <Link
                   key={c.id}
                   to={`/messages?with=${c.id}`}
@@ -127,7 +134,9 @@ export const MessagesPage: React.FC = () => {
                 </Link>
               ))
             ) : (
-              <p className="small text-muted mb-0">Match or book a session to unlock chat.</p>
+              <p className="small text-muted mb-0">
+                Visit <Link to="/matches">Matches</Link> to message real members.
+              </p>
             )}
           </div>
         </aside>

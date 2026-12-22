@@ -18,8 +18,8 @@ const TEST_CASES: TestCase[] = [
   {
     id: 'TC-01',
     module: 'REST API Fetch',
-    scenario: 'Load initial community dataset from /data/skillswap-data.json via fetch with async/await',
-    expected: 'Displays loading skeleton during fetch, populates 7 users & sessions on success, or shows retry button on failure.',
+    scenario: 'Load authenticated workspace snapshot from the Express + SQLite backend API',
+    expected: 'Displays loading skeleton during fetch, populates real registered members & sessions on success, or shows retry button on failure.',
     actual: 'Dataset hydrated smoothly; retry state verified when offline.',
     status: 'Pass',
   },
@@ -42,8 +42,8 @@ const TEST_CASES: TestCase[] = [
   {
     id: 'TC-04',
     module: 'Login & Context API',
-    scenario: 'Sign in as Ali Raza (ali.raza@skillswap.pk) using quick-fill or manual credentials',
-    expected: 'Global Auth/SkillSwap Context updates currentUser, credits (4), notifications, and redirects to /dashboard.',
+    scenario: 'Sign in with a registered member email and password',
+    expected: 'Global Auth/SkillSwap Context updates currentUser, credits, notifications, and redirects to /dashboard.',
     actual: 'Signed in via Context API; header & dashboard updated immediately.',
     status: 'Pass',
   },
@@ -68,7 +68,7 @@ const TEST_CASES: TestCase[] = [
     module: 'Smart Matching & Filter',
     scenario: 'Filter matches using SegmentedFilter (Mutual / Credit / Online) and search input',
     expected: 'Debounced search filters cards in real time; "/" key focuses search input via useRef.',
-    actual: 'Sara Khan (95% Mutual) and Ayesha Noor ranked properly; "/" shortcut verified.',
+    actual: 'Mutual matches and live online members ranked properly; "/" shortcut verified.',
     status: 'Pass',
   },
   {
@@ -146,7 +146,7 @@ const TEST_CASES: TestCase[] = [
   {
     id: 'TC-17',
     module: 'Admin Moderation Console',
-    scenario: 'Sign in as admin@skillswap.pk, resolve a user report, and respond to a support ticket',
+    scenario: 'Sign in with the administrator account, resolve a user report, and respond to a support ticket',
     expected: 'Admin tab switches between Users, Reports, and Support; replies notify the user.',
     actual: 'Report marked action_taken and ticket reply delivered.',
     status: 'Pass',

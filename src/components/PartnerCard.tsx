@@ -7,6 +7,7 @@ import { StatusIndicator } from './StatusIndicator';
 interface PartnerCardProps {
   partner: SkillMatch;
   onRequestSession: (partner: SkillMatch) => void;
+  onRate: (partner: SkillMatch) => void;
   onReport: (partner: SkillMatch) => void;
   onBlock: (partner: SkillMatch) => void;
 }
@@ -14,10 +15,14 @@ interface PartnerCardProps {
 export const PartnerCard: React.FC<PartnerCardProps> = ({
   partner,
   onRequestSession,
+  onRate,
   onReport,
   onBlock,
 }) => {
-  const starText = '★'.repeat(Math.round(partner.rating)) + '☆'.repeat(5 - Math.round(partner.rating));
+  const hasRatings = partner.reviewCount > 0;
+  const starText = hasRatings
+    ? '★'.repeat(Math.round(partner.rating)) + '☆'.repeat(5 - Math.round(partner.rating))
+    : '';
 
   return (
     <article className="ss-card h-100 d-flex flex-column">
@@ -32,9 +37,15 @@ export const PartnerCard: React.FC<PartnerCardProps> = ({
               )}
             </h3>
             <div className="d-flex flex-wrap align-items-center gap-2 small">
-              <span className="text-warning" aria-label={`Rated ${partner.rating || 0} out of 5`}>
-                {starText}
-              </span>
+              {hasRatings ? (
+                <span className="text-warning" aria-label={`Rated ${partner.rating} out of 5 from ${partner.reviewCount} reviews`}>
+                  {starText}{' '}
+                  <span className="text-dark fw-semibold ss-mono">{partner.rating}</span>{' '}
+                  <span className="text-muted">({partner.reviewCount})</span>
+                </span>
+              ) : (
+                <span className="text-muted">No ratings yet</span>
+              )}
               {partner.privacy.showOnlineStatus && <StatusIndicator status={partner.availabilityStatus} />}
             </div>
           </div>
@@ -43,7 +54,7 @@ export const PartnerCard: React.FC<PartnerCardProps> = ({
           <div className={`ss-mono fw-bold ${partner.mutual ? 'text-success' : 'text-primary'}`}>
             {partner.score}%
           </div>
-          <div className="small text-muted">{partner.mutual ? 'Mutual' : 'Credit'}</div>
+          <div className="small text-muted">{partner.mutual ? 'Mutual' : partner.score > 0 ? 'Match' : 'Member'}</div>
         </div>
       </div>
 
@@ -53,7 +64,9 @@ export const PartnerCard: React.FC<PartnerCardProps> = ({
 
       <div className="small mb-1">
         <strong>Teaches:</strong>{' '}
-        {partner.teach.map((s) => `${s.name} (${s.level})`).join(', ')}
+        {partner.teach.length
+          ? partner.teach.map((s) => `${s.name} (${s.level})`).join(', ')
+          : 'Not added yet'}
       </div>
       <div className="small mb-3">
         <strong>Wants:</strong>{' '}
@@ -74,6 +87,15 @@ export const PartnerCard: React.FC<PartnerCardProps> = ({
           onClick={() => onRequestSession(partner)}
         >
           Request Session
+        </button>
+        <button
+          type="button"
+          className="btn-ss-outline btn-sm"
+          onClick={() => onRate(partner)}
+          aria-label={`Rate ${partner.name}`}
+          title="Rate your experience"
+        >
+          <i className="bi bi-star" aria-hidden="true" />
         </button>
         <button
           type="button"

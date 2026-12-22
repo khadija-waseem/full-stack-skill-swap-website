@@ -11,7 +11,6 @@ export const SettingsPage: React.FC = () => {
     updatePassword,
     blockedUsers,
     unblockUser,
-    resetDemoData,
   } = useSkillSwap();
   useDocumentTitle('Privacy & Account Settings');
 
@@ -64,11 +63,6 @@ export const SettingsPage: React.FC = () => {
     <div className="py-2">
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <h1 className="h2 fw-bold mb-0">Privacy &amp; Account Settings</h1>
-        {currentUser.role === 'admin' && (
-          <button type="button" className="btn-ss-outline btn-sm" onClick={() => void resetDemoData()}>
-            Reset Seed Dataset
-          </button>
-        )}
       </div>
 
       <div className="row g-4">
