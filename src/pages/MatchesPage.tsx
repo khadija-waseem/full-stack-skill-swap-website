@@ -10,7 +10,7 @@ import type { SkillMatch } from '../types/skillswap';
 type MatchFilter = 'all' | 'mutual' | 'credit' | 'online';
 
 export const MatchesPage: React.FC = () => {
-  const { matches, requestSession, addReview, reportUser, blockUser, addToast } = useSkillSwap();
+  const { matches, requestSession, openRatingPrompt, reportUser, blockUser, addToast } = useSkillSwap();
   useDocumentTitle('Smart Skill Matches');
 
   const [filter, setFilter] = useState<MatchFilter>('all');
@@ -18,17 +18,12 @@ export const MatchesPage: React.FC = () => {
   const debouncedQuery = useDebouncedValue(query, 180);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Modal state for session request, rating & reporting
+  // Modal state for session request & reporting
   const [requestTarget, setRequestTarget] = useState<SkillMatch | null>(null);
   const [reqDate, setReqDate] = useState('');
   const [reqTime, setReqTime] = useState('18:30');
   const [reqNotes, setReqNotes] = useState('');
   const [reqError, setReqError] = useState('');
-
-  const [rateTarget, setRateTarget] = useState<SkillMatch | null>(null);
-  const [rateStars, setRateStars] = useState(5);
-  const [rateText, setRateText] = useState('');
-  const [rateError, setRateError] = useState('');
 
   const [reportTarget, setReportTarget] = useState<SkillMatch | null>(null);
   const [reportReason, setReportReason] = useState('Inappropriate Behavior');
@@ -92,18 +87,6 @@ export const MatchesPage: React.FC = () => {
     }
   };
 
-  const handleConfirmRate = async () => {
-    if (!rateTarget) return;
-    setRateError('');
-    try {
-      await addReview(null, rateStars, rateText, rateTarget.id);
-      setRateTarget(null);
-      setRateText('');
-    } catch (err) {
-      setRateError(err instanceof Error ? err.message : 'Unable to submit rating.');
-    }
-  };
-
   const handleConfirmReport = () => {
     if (!reportTarget) return;
     void reportUser(reportTarget.id, reportReason, reportDetails);
@@ -158,12 +141,14 @@ export const MatchesPage: React.FC = () => {
               key={partner.id}
               partner={partner}
               onRequestSession={handleOpenRequest}
-              onRate={(p) => {
-                setRateTarget(p);
-                setRateStars(5);
-                setRateText('');
-                setRateError('');
-              }}
+              onRate={(p) =>
+                openRatingPrompt({
+                  targetUserId: p.id,
+                  targetName: p.name,
+                  sessionId: null,
+                  contextLabel: `your experience with ${p.name}`,
+                })
+              }
               onReport={(p) => {
                 setReportTarget(p);
                 setReportReason('Inappropriate Behavior');
@@ -253,52 +238,6 @@ export const MatchesPage: React.FC = () => {
             </div>
           </div>
         )}
-      </ModalDialog>
-
-      <ModalDialog
-        isOpen={Boolean(rateTarget)}
-        title={rateTarget ? `Rate Experience with ${rateTarget.name}` : 'Rate Member'}
-        onClose={() => setRateTarget(null)}
-        onConfirm={() => void handleConfirmRate()}
-        confirmLabel="Submit Rating"
-      >
-        <div className="d-grid gap-3">
-          {rateError && (
-            <div className="alert alert-danger small mb-0" role="alert">
-              {rateError}
-            </div>
-          )}
-          <div>
-            <span className="form-label small fw-semibold d-block mb-1">Star Rating</span>
-            <div className="d-flex gap-2" role="group" aria-label="Select star rating">
-              {[1, 2, 3, 4, 5].map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`btn btn-sm ${value <= rateStars ? 'btn-warning' : 'btn-outline-secondary'}`}
-                  onClick={() => setRateStars(value)}
-                  aria-pressed={value === rateStars}
-                  aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
-                >
-                  ★ {value}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label htmlFor="directRateText" className="form-label small fw-semibold">
-              Feedback (Optional)
-            </label>
-            <textarea
-              id="directRateText"
-              className="form-control"
-              rows={3}
-              value={rateText}
-              onChange={(e) => setRateText(e.target.value)}
-              placeholder="Share your honest experience learning or collaborating with this member..."
-            />
-          </div>
-        </div>
       </ModalDialog>
 
       <ModalDialog

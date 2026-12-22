@@ -85,7 +85,7 @@ export const HomePage: React.FC = () => {
   const [ratingCount, setRatingCount] = useState(0);
 
   const [authorName, setAuthorName] = useState('');
-  const [stars, setStars] = useState(5);
+  const [stars, setStars] = useState(0);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState('');
@@ -119,6 +119,10 @@ export const HomePage: React.FC = () => {
       setReviewError('Please enter your name (at least 2 characters).');
       return;
     }
+    if (stars < 1 || stars > 5) {
+      setReviewError('Please select a star rating from 1 to 5.');
+      return;
+    }
     if (comment.trim().length < 5) {
       setReviewError('Please write a short comment (at least 5 characters).');
       return;
@@ -149,6 +153,7 @@ export const HomePage: React.FC = () => {
           : prev
       );
       setComment('');
+      setStars(0);
       if (!currentUser) setAuthorName('');
       setReviewSaved(true);
       addToast('Thank you for rating your experience!', 'success');
@@ -360,18 +365,23 @@ export const HomePage: React.FC = () => {
                 )}
 
                 <div>
-                  <span className="form-label small fw-semibold d-block mb-1">Your Rating</span>
+                  <span className="form-label small fw-semibold d-block mb-1">
+                    Your Rating {stars > 0 ? `(${stars}/5)` : '(select 1–5 stars)'}
+                  </span>
                   <div className="d-flex flex-wrap gap-2" role="group" aria-label="Choose rating stars">
                     {[1, 2, 3, 4, 5].map((value) => (
                       <button
                         key={value}
                         type="button"
-                        className={`btn btn-sm ${value <= stars ? 'btn-warning' : 'btn-outline-secondary'}`}
-                        onClick={() => setStars(value)}
+                        className={`btn btn-sm ${value <= stars ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
+                        onClick={() => {
+                          setStars(value);
+                          if (reviewError) setReviewError('');
+                        }}
                         aria-pressed={value === stars}
                         aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
                       >
-                        ★ {value}
+                        {value <= stars ? '★' : '☆'} {value}
                       </button>
                     ))}
                   </div>

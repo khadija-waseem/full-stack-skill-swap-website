@@ -29,7 +29,11 @@ export const ProgressPage: React.FC = () => {
     { label: 'First Lesson Completed', earned: done.length >= 1, icon: 'bi-check2-circle' },
     { label: 'Consistent Swapper (3+ lessons)', earned: done.length >= 3, icon: 'bi-fire' },
     { label: 'Dedicated Mentor (2+ taught)', earned: taughtCount >= 2, icon: 'bi-mortarboard' },
-    { label: 'Top Rated Partner (4.5+)', earned: currentUser.rating >= 4.5, icon: 'bi-star-fill' },
+    {
+      label: 'Top Rated Partner (4.5+)',
+      earned: currentUser.reviewCount > 0 && currentUser.rating >= 4.5,
+      icon: 'bi-star-fill',
+    },
     { label: 'Verified Member', earned: currentUser.emailVerified, icon: 'bi-patch-check-fill' },
   ];
 

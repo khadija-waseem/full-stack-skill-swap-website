@@ -10,7 +10,7 @@ import type { EnrichedSession } from '../types/skillswap';
 type SessFilter = 'all' | 'pending' | 'accepted' | 'completed' | 'cancelled';
 
 export const SessionsPage: React.FC = () => {
-  const { sessions, updateSessionStatus, rescheduleSession, cancelSession, addReview } =
+  const { sessions, updateSessionStatus, rescheduleSession, cancelSession, openRatingPrompt } =
     useSkillSwap();
   useDocumentTitle('Session Management');
 
@@ -23,10 +23,6 @@ export const SessionsPage: React.FC = () => {
 
   const [cancelTarget, setCancelTarget] = useState<EnrichedSession | null>(null);
   const [cancelReason, setCancelReason] = useState('');
-
-  const [reviewTarget, setReviewTarget] = useState<EnrichedSession | null>(null);
-  const [stars, setStars] = useState(5);
-  const [reviewText, setReviewText] = useState('');
 
   const filtered = [...sessions].reverse().filter((s) => {
     if (filter === 'all') return true;
@@ -74,11 +70,14 @@ export const SessionsPage: React.FC = () => {
               setCancelTarget(sess);
               setCancelReason('');
             }}
-            onReview={(sess) => {
-              setReviewTarget(sess);
-              setStars(5);
-              setReviewText('');
-            }}
+            onReview={(sess) =>
+              openRatingPrompt({
+                targetUserId: sess.partner.id,
+                targetName: sess.partner.name,
+                sessionId: sess.id,
+                contextLabel: `your completed ${sess.skill} session`,
+              })
+            }
           />
         ))
       ) : (
@@ -166,52 +165,6 @@ export const SessionsPage: React.FC = () => {
             onChange={(e) => setCancelReason(e.target.value)}
             placeholder="Let your partner know why..."
           />
-        </div>
-      </ModalDialog>
-
-      <ModalDialog
-        isOpen={Boolean(reviewTarget)}
-        title={reviewTarget ? `Rate ${reviewTarget.partner.name}` : 'Rate Partner'}
-        onClose={() => setReviewTarget(null)}
-        onConfirm={() => {
-          if (reviewTarget) {
-            addReview(reviewTarget.id, stars, reviewText);
-            setReviewTarget(null);
-          }
-        }}
-        confirmLabel="Submit Review"
-      >
-        <div className="d-grid gap-3">
-          <div>
-            <label htmlFor="rtStars" className="form-label small fw-semibold">
-              Rating
-            </label>
-            <select
-              id="rtStars"
-              className="form-select"
-              value={stars}
-              onChange={(e) => setStars(Number(e.target.value))}
-            >
-              <option value={5}>5 Stars — Excellent</option>
-              <option value={4}>4 Stars — Good</option>
-              <option value={3}>3 Stars — Okay</option>
-              <option value={2}>2 Stars — Poor</option>
-              <option value={1}>1 Star — Unsatisfactory</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="rtText" className="form-label small fw-semibold">
-              Feedback
-            </label>
-            <textarea
-              id="rtText"
-              className="form-control"
-              rows={3}
-              value={reviewText}
-              onChange={(e) => setReviewText(e.target.value)}
-              placeholder="Share constructive feedback..."
-            />
-          </div>
         </div>
       </ModalDialog>
     </div>

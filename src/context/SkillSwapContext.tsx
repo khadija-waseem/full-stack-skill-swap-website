@@ -57,6 +57,13 @@ export interface IncomingCallState {
   callType: 'audio' | 'video';
 }
 
+export interface RatingPromptState {
+  targetUserId: number;
+  targetName: string;
+  sessionId: number | null;
+  contextLabel: string;
+}
+
 type SignalListener = (sig: CallSignalEvent) => void;
 
 interface SkillSwapContextValue {
@@ -79,7 +86,12 @@ interface SkillSwapContextValue {
   startCall: (partnerId: number, partnerName: string, callType: 'audio' | 'video') => void;
   acceptIncomingCall: () => void;
   declineIncomingCall: () => void;
-  endCall: () => void;
+  endCall: (didConnect?: boolean) => void;
+
+  // Post-interaction rating prompt
+  ratingPrompt: RatingPromptState | null;
+  openRatingPrompt: (prompt: RatingPromptState) => void;
+  dismissRatingPrompt: () => void;
 
   // Auth & Profile
   login: (email: string, password: string) => Promise<void>;
@@ -173,6 +185,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [wsConnected, setWsConnected] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCallState | null>(null);
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
+  const [ratingPrompt, setRatingPrompt] = useState<RatingPromptState | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const signalListenersRef = useRef<Set<SignalListener>>(new Set());
@@ -302,10 +315,34 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               if (session) {
                 setSnapshot((prev) => {
                   if (!prev) return prev;
-                  const exists = prev.sessions.some((s) => s.id === session.id);
+                  const old = prev.sessions.find((s) => s.id === session.id);
+                  const exists = Boolean(old);
                   const nextSessions = exists
                     ? prev.sessions.map((s) => (s.id === session.id ? session : s))
                     : [...prev.sessions, session];
+
+                  // Prompt the other participant automatically when a session transitions to completed
+                  if (session.status === 'completed' && old?.status !== 'completed') {
+                    const partnerId =
+                      session.teacherId === prev.currentUser.id
+                        ? session.learnerId
+                        : session.teacherId;
+                    const partner = prev.users.find((u) => u.id === partnerId);
+                    const alreadyReviewed = partner?.reviews.some(
+                      (r) => r.session === session.id && r.from === prev.currentUser.id
+                    );
+                    if (partner && !alreadyReviewed) {
+                      setRatingPrompt((cur) =>
+                        cur ?? {
+                          targetUserId: partner.id,
+                          targetName: partner.name,
+                          sessionId: session.id,
+                          contextLabel: `your completed ${session.skill} session`,
+                        }
+                      );
+                    }
+                  }
+
                   return { ...prev, sessions: nextSessions };
                 });
               }
@@ -375,6 +412,12 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 });
                 addToast(`New support ticket: ${ticket.subject}`, 'info');
               }
+              return;
+            }
+
+            if (data.event === 'admin:reset_request') {
+              const name = String(data.payload?.name || 'A member');
+              addToast(`Password reset requested by ${name}. Open Admin → Resets to issue a code.`, 'info');
               return;
             }
 
@@ -524,8 +567,29 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, [sendSignal]);
 
-  const endCall = useCallback(() => {
-    setActiveCall(null);
+  const openRatingPrompt = useCallback((prompt: RatingPromptState) => {
+    setRatingPrompt(prompt);
+  }, []);
+
+  const dismissRatingPrompt = useCallback(() => {
+    setRatingPrompt(null);
+  }, []);
+
+  const endCall = useCallback((didConnect = false) => {
+    setActiveCall((prevCall) => {
+      if (prevCall && didConnect) {
+        setRatingPrompt((cur) =>
+          cur ?? {
+            targetUserId: prevCall.partnerId,
+            targetName: prevCall.partnerName,
+            sessionId: null,
+            contextLabel:
+              prevCall.callType === 'video' ? 'your live video call' : 'your live audio call',
+          }
+        );
+      }
+      return null;
+    });
   }, []);
 
   const onlineUserIds = useMemo(() => snapshot?.onlineUserIds ?? [], [snapshot]);
@@ -853,11 +917,29 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
-      setSnapshot((prev) =>
-        prev
-          ? { ...prev, sessions: prev.sessions.map((s) => (s.id === id ? res.session : s)) }
-          : prev
-      );
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const updatedSessions = prev.sessions.map((s) => (s.id === id ? res.session : s));
+        if (status === 'completed') {
+          const partnerId =
+            res.session.teacherId === prev.currentUser.id
+              ? res.session.learnerId
+              : res.session.teacherId;
+          const partner = prev.users.find((u) => u.id === partnerId);
+          const alreadyReviewed = partner?.reviews.some(
+            (r) => r.session === res.session.id && r.from === prev.currentUser.id
+          );
+          if (partner && !alreadyReviewed) {
+            setRatingPrompt({
+              targetUserId: partner.id,
+              targetName: partner.name,
+              sessionId: res.session.id,
+              contextLabel: `your completed ${res.session.skill} session`,
+            });
+          }
+        }
+        return { ...prev, sessions: updatedSessions };
+      });
       if (status === 'completed') {
         void refreshSnapshot();
       }
@@ -1230,6 +1312,9 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     acceptIncomingCall,
     declineIncomingCall,
     endCall,
+    ratingPrompt,
+    openRatingPrompt,
+    dismissRatingPrompt,
     login,
     register,
     logout,

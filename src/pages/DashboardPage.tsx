@@ -66,8 +66,12 @@ export const DashboardPage: React.FC = () => {
         />
         <StatCard
           label="Partner Rating"
-          value={currentUser.rating || '—'}
-          sublabel={`${currentUser.reviewCount} reviews`}
+          value={currentUser.reviewCount > 0 ? `${currentUser.rating}/5` : '—'}
+          sublabel={
+            currentUser.reviewCount > 0
+              ? `From ${currentUser.reviewCount} ${currentUser.reviewCount === 1 ? 'review' : 'reviews'}`
+              : 'No ratings yet'
+          }
         />
       </section>
 

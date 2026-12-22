@@ -6,7 +6,7 @@ interface CallOverlayProps {
   partnerName: string | null;
   callType: 'audio' | 'video';
   isInitiator?: boolean;
-  onEnd: () => void;
+  onEnd: (didConnect?: boolean) => void;
 }
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -38,6 +38,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const onEndRef = useRef(onEnd);
   const endedRef = useRef(false);
+  const wasConnectedRef = useRef(false);
   const ringTimeoutRef = useRef<number | null>(null);
 
   const [status, setStatus] = useState('Connecting…');
@@ -70,6 +71,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     if (!partnerId || !partnerName) return;
     let active = true;
     endedRef.current = false;
+    wasConnectedRef.current = false;
     pendingIceRef.current = [];
     setMediaNotice(null);
     setMuted(false);
@@ -82,7 +84,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       if (endedRef.current) return;
       endedRef.current = true;
       window.setTimeout(() => {
-        if (active) onEndRef.current();
+        if (active) onEndRef.current(wasConnectedRef.current);
       }, delayMs);
     };
 
@@ -156,6 +158,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             void el.play().catch(() => {});
           }
         }
+        wasConnectedRef.current = true;
         setHasRemoteStream(true);
         setConnectedAt((prev) => prev ?? Date.now());
         setStatus('Connected (Live)');
@@ -165,6 +168,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       pc.onconnectionstatechange = () => {
         if (!active) return;
         if (pc.connectionState === 'connected') {
+          wasConnectedRef.current = true;
           setConnectedAt((prev) => prev ?? Date.now());
           setStatus('Connected (Live)');
           clearRingTimeout();
@@ -360,7 +364,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       endedRef.current = true;
       sendSignal(partnerId, 'call:end', {});
     }
-    onEndRef.current();
+    onEndRef.current(wasConnectedRef.current);
   };
 
   const toggleMute = () => {

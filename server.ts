@@ -25,6 +25,7 @@ import {
   getPublicUser,
   hasPersonalContact,
   hashPassword,
+  hashToken,
   mapGoalRow,
   mapMessageRow,
   mapNotifRow,
@@ -443,6 +444,168 @@ app.get('/api/auth/me', attachOptionalAuth, (req: AuthenticatedRequest, res: Res
   }
   const snapshot = loadWorkspaceSnapshot(req.authUser.id, getOnlineUserIds());
   res.json({ authenticated: Boolean(snapshot), snapshot });
+});
+
+async function sendResetEmailIfConfigured(toEmail: string, name: string, code: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.MAIL_FROM?.trim();
+  if (!apiKey || !from) return false;
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [toEmail],
+        subject: 'Your SkillSwap Password Reset Code',
+        text: `Hi ${name},\n\nYour SkillSwap password reset code is: ${code}\n\nThis code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`fp-ip:${ip}`, 10, 15 * 60_000)) {
+    res.status(429).json({ error: 'Too many password reset requests. Please wait a few minutes.' });
+    return;
+  }
+
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  if (!EMAIL_REGEX.test(email) || email.length > 160) {
+    res.status(400).json({ error: 'Please enter a valid email address.' });
+    return;
+  }
+  if (!checkRateLimit(`fp-email:${email}`, 5, 15 * 60_000)) {
+    res.status(429).json({ error: 'Too many reset requests for this email. Please wait a few minutes.' });
+    return;
+  }
+
+  const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
+  const genericMessage = emailConfigured
+    ? 'If an account exists for that email, we sent a 6-digit reset code. It expires in 15 minutes.'
+    : 'If an account exists for that email, a reset request has been created. Please request your 6-digit reset code from the site administrator.';
+
+  const userRow = db
+    .prepare('SELECT id, name, email, active FROM users WHERE email = ?')
+    .get(email) as { id: number; name: string; email: string; active: number } | undefined;
+
+  if (!userRow || !userRow.active) {
+    res.json({ ok: true, emailConfigured, message: genericMessage });
+    return;
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const codeHash = hashToken(code);
+  const now = Date.now();
+  const expiresAt = now + 15 * 60_000;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(userRow.id);
+    db.prepare(
+      'INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, used, created_at) VALUES (?, ?, ?, 0, 0, ?)'
+    ).run(userRow.id, codeHash, expiresAt, now);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  const delivered = await sendResetEmailIfConfigured(userRow.email, userRow.name, code);
+  if (!delivered) {
+    const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all() as Array<{ id: number }>;
+    emitToUsers(
+      admins.map((a) => a.id),
+      'admin:reset_request',
+      { userId: userRow.id, name: userRow.name, email: userRow.email, createdAt: now }
+    );
+  }
+
+  res.json({ ok: true, emailConfigured: delivered || emailConfigured, message: genericMessage });
+});
+
+app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+  if (!checkRateLimit(`rp-ip:${getClientIp(req)}`, 15, 15 * 60_000)) {
+    res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+    return;
+  }
+
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const code = String(req.body?.code ?? '').trim();
+  const newPassword = String(req.body?.newPassword ?? '');
+
+  if (!EMAIL_REGEX.test(email) || !/^\d{6}$/.test(code)) {
+    res.status(400).json({ error: 'Please enter a valid email address and 6-digit reset code.' });
+    return;
+  }
+  if (newPassword.length < 6 || newPassword.length > 128) {
+    res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
+    return;
+  }
+  if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+    res.status(400).json({ error: 'New password must include at least one letter and one number.' });
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT id, active FROM users WHERE email = ?')
+    .get(email) as { id: number; active: number } | undefined;
+  if (!userRow || !userRow.active) {
+    res.status(400).json({ error: 'Invalid or expired reset code.' });
+    return;
+  }
+
+  const resetRow = db
+    .prepare(
+      `SELECT id, code_hash, expires_at, attempts
+       FROM password_resets
+       WHERE user_id = ? AND used = 0
+       ORDER BY id DESC
+       LIMIT 1`
+    )
+    .get(userRow.id) as { id: number; code_hash: string; expires_at: number; attempts: number } | undefined;
+
+  if (!resetRow || resetRow.expires_at < Date.now() || resetRow.attempts >= 5) {
+    res.status(400).json({ error: 'Invalid or expired reset code. Please request a new one.' });
+    return;
+  }
+
+  const expected = Buffer.from(resetRow.code_hash, 'hex');
+  const actual = Buffer.from(hashToken(code), 'hex');
+  const isMatch = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+
+  if (!isMatch) {
+    const nextAttempts = resetRow.attempts + 1;
+    db.prepare('UPDATE password_resets SET attempts = ?, used = ? WHERE id = ?').run(
+      nextAttempts,
+      nextAttempts >= 5 ? 1 : 0,
+      resetRow.id
+    );
+    res.status(400).json({ error: 'Invalid or expired reset code.' });
+    return;
+  }
+
+  const newHash = hashPassword(newPassword);
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, userRow.id);
+    db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ?').run(userRow.id);
+    // Revoke all existing sessions so old devices must sign in with the new password
+    db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userRow.id);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  res.json({ ok: true, message: 'Password updated successfully. You can now sign in.' });
 });
 
 app.post('/api/ws-ticket', requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -1437,6 +1600,71 @@ app.post('/api/admin/tickets/:id/respond', requireAdmin, (req: AuthenticatedRequ
     if (notif) emitToUser(ticket.userId, 'notification:created', { notification: notif });
   }
   res.json({ ticket });
+});
+
+app.get('/api/admin/password-resets', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  const rows = db
+    .prepare(
+      `SELECT pr.id, pr.user_id, pr.expires_at, pr.attempts, pr.used, pr.created_at, u.name, u.email
+       FROM password_resets pr
+       JOIN users u ON u.id = pr.user_id
+       WHERE pr.used = 0 AND pr.expires_at > ?
+       ORDER BY pr.created_at DESC
+       LIMIT 50`
+    )
+    .all(Date.now()) as Array<{
+      id: number;
+      user_id: number;
+      expires_at: number;
+      attempts: number;
+      used: number;
+      created_at: number;
+      name: string;
+      email: string;
+    }>;
+
+  res.json({
+    requests: rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      name: r.name,
+      email: r.email,
+      expiresAt: r.expires_at,
+      attempts: r.attempts,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+app.post('/api/admin/users/:id/issue-reset-code', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const userRow = db
+    .prepare('SELECT id, name, email, active FROM users WHERE id = ?')
+    .get(id) as { id: number; name: string; email: string; active: number } | undefined;
+
+  if (!userRow || !userRow.active) {
+    res.status(404).json({ error: 'Active member account not found.' });
+    return;
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const codeHash = hashToken(code);
+  const now = Date.now();
+  const expiresAt = now + 15 * 60_000;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(userRow.id);
+    db.prepare(
+      'INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, used, created_at) VALUES (?, ?, ?, 0, 0, ?)'
+    ).run(userRow.id, codeHash, expiresAt, now);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  res.json({ code, email: userRow.email, name: userRow.name, expiresAt });
 });
 
 app.post('/api/admin/reset-seed', requireAdmin, (_req: AuthenticatedRequest, res: Response) => {

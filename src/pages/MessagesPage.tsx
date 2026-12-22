@@ -19,6 +19,7 @@ export const MessagesPage: React.FC = () => {
     sendSignal,
     subscribeSignals,
     startCall,
+    openRatingPrompt,
   } = useSkillSwap();
   useDocumentTitle('In-Platform Messaging');
 
@@ -41,11 +42,29 @@ export const MessagesPage: React.FC = () => {
   const [reportReason, setReportReason] = useState('Inappropriate Behavior');
   const [reportDetails, setReportDetails] = useState('');
   const [partnerTyping, setPartnerTyping] = useState(false);
+  const [dismissedPromptIds, setDismissedPromptIds] = useState<number[]>([]);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const thread = activePartner ? getThread(activePartner.id) : [];
   const partnerIsLive = activePartner ? onlineUserIds.includes(activePartner.id) : false;
+  const hasTwoWayChat = Boolean(
+    currentUser &&
+      activePartner &&
+      thread.some((m) => m.from === currentUser.id) &&
+      thread.some((m) => m.from === activePartner.id)
+  );
+  const alreadyDirectlyRated = Boolean(
+    currentUser &&
+      activePartner &&
+      activePartner.reviews.some((r) => r.from === currentUser.id && r.session === null)
+  );
+  const showChatRatePrompt = Boolean(
+    activePartner &&
+      hasTwoWayChat &&
+      !alreadyDirectlyRated &&
+      !dismissedPromptIds.includes(activePartner.id)
+  );
 
   useEffect(() => {
     setPartnerTyping(false);
@@ -179,6 +198,23 @@ export const MessagesPage: React.FC = () => {
                     <button
                       type="button"
                       className="btn-ss-outline btn-sm"
+                      onClick={() =>
+                        openRatingPrompt({
+                          targetUserId: activePartner.id,
+                          targetName: activePartner.name,
+                          sessionId: null,
+                          contextLabel: 'your chat interaction',
+                        })
+                      }
+                      aria-label={`Rate ${activePartner.name}`}
+                      title="Rate your interaction"
+                    >
+                      <i className="bi bi-star me-1" aria-hidden="true" />
+                      Rate
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ss-outline btn-sm"
                       onClick={() => {
                         setSelectedResourceId(resources[0]?.id || 0);
                         setShareOpen(true);
@@ -196,6 +232,44 @@ export const MessagesPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {showChatRatePrompt && (
+                  <div
+                    className="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 small"
+                    role="status"
+                  >
+                    <span>
+                      How was your interaction with <strong>{activePartner.name}</strong>? Share a
+                      rating to update their average.
+                    </span>
+                    <div className="d-flex align-items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn-ss-primary btn-sm"
+                        onClick={() =>
+                          openRatingPrompt({
+                            targetUserId: activePartner.id,
+                            targetName: activePartner.name,
+                            sessionId: null,
+                            contextLabel: 'your chat interaction',
+                          })
+                        }
+                      >
+                        Rate Experience
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-close"
+                        aria-label="Dismiss rating prompt"
+                        onClick={() =>
+                          setDismissedPromptIds((prev) =>
+                            prev.includes(activePartner.id) ? prev : [...prev, activePartner.id]
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="ss-chat-box mb-3">
                   {thread.length ? (

@@ -2,11 +2,12 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { CallOverlay } from './components/CallOverlay';
 import { Footer } from './components/Footer';
+import { InteractionRatingModal } from './components/InteractionRatingModal';
 import { Navbar } from './components/Navbar';
 import { ToastStack } from './components/ToastStack';
 import { SkillSwapProvider, useSkillSwap } from './context/SkillSwapContext';
 import { AdminPage } from './pages/AdminPage';
-import { LoginPage, RegisterPage } from './pages/AuthPages';
+import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/AuthPages';
 import { CalendarPage } from './pages/CalendarPage';
 import { CreditsPage } from './pages/CreditsPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -95,6 +96,14 @@ const AppShell: React.FC = () => {
               element={
                 <GuestOnly>
                   <RegisterPage />
+                </GuestOnly>
+              }
+            />
+            <Route
+              path="/forgot-password"
+              element={
+                <GuestOnly>
+                  <ForgotPasswordPage />
                 </GuestOnly>
               }
             />
@@ -246,6 +255,7 @@ const AppShell: React.FC = () => {
           onEnd={endCall}
         />
       )}
+      <InteractionRatingModal />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </>
   );

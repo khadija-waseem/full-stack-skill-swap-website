@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { PasswordInput } from '../components/PasswordInput';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
+import { apiRequest } from '../utils/api';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -92,9 +93,14 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div>
-              <label htmlFor="loginPassword" className="form-label small fw-semibold">
-                Password
-              </label>
+              <div className="d-flex justify-content-between align-items-center mb-1">
+                <label htmlFor="loginPassword" className="form-label small fw-semibold mb-0">
+                  Password
+                </label>
+                <Link to="/forgot-password" className="small text-decoration-none">
+                  Forgot password?
+                </Link>
+              </div>
               <PasswordInput
                 id="loginPassword"
                 value={password}
@@ -309,6 +315,223 @@ export const RegisterPage: React.FC = () => {
 
           <div className="text-center mt-4 small text-muted">
             Already registered? <Link to="/login">Sign in</Link>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export const ForgotPasswordPage: React.FC = () => {
+  const { addToast } = useSkillSwap();
+  const navigate = useNavigate();
+  useDocumentTitle('Reset Password');
+
+  const [step, setStep] = useState<'request' | 'reset'>('request');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
+  const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleRequestCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    setInfoMessage('');
+    if (!EMAIL_REGEX.test(email.trim())) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; emailConfigured: boolean; message: string }>(
+        '/api/auth/forgot-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim() }),
+        }
+      );
+      setInfoMessage(res.message);
+      setStep('reset');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to start password reset.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    if (!EMAIL_REGEX.test(email.trim())) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+    if (!/^\d{6}$/.test(code.trim())) {
+      setFormError('Please enter the 6-digit reset code.');
+      return;
+    }
+    if (newPassword.length < 6 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      setFormError('New password must be at least 6 characters and include a letter and a number.');
+      return;
+    }
+    if (confirmPassword !== newPassword) {
+      setFormError('Passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          code: code.trim(),
+          newPassword,
+        }),
+      });
+      addToast('Password updated! Please sign in with your new password.', 'success');
+      navigate('/login');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="row justify-content-center py-4">
+      <div className="col-lg-5">
+        <section className="ss-card p-4 p-lg-5" aria-labelledby="forgot-heading">
+          <h1 id="forgot-heading" className="h2 fw-bold mb-1">
+            Reset your password
+          </h1>
+          <p className="text-muted small mb-4">
+            {step === 'request'
+              ? 'Enter your account email to request a 6-digit password reset code.'
+              : 'Enter the 6-digit reset code and choose a new password.'}
+          </p>
+
+          {infoMessage && (
+            <div className="alert alert-info small" role="status">
+              {infoMessage}
+            </div>
+          )}
+
+          {formError && (
+            <div className="alert alert-danger small" role="alert">
+              {formError}
+            </div>
+          )}
+
+          {step === 'request' ? (
+            <form onSubmit={(e) => void handleRequestCode(e)} noValidate className="d-grid gap-3">
+              <div>
+                <label htmlFor="fpEmail" className="form-label small fw-semibold">
+                  Email Address
+                </label>
+                <input
+                  id="fpEmail"
+                  type="email"
+                  className="form-control"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
+                {submitting ? 'Submitting Request…' : 'Request Reset Code'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-link btn-sm text-decoration-none p-0"
+                onClick={() => {
+                  setFormError('');
+                  setStep('reset');
+                }}
+              >
+                Already have a 6-digit code?
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleResetPassword(e)} noValidate className="d-grid gap-3">
+              <div>
+                <label htmlFor="rpEmail" className="form-label small fw-semibold">
+                  Email Address
+                </label>
+                <input
+                  id="rpEmail"
+                  type="email"
+                  className="form-control"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="rpCode" className="form-label small fw-semibold">
+                  6-Digit Reset Code
+                </label>
+                <input
+                  id="rpCode"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  className="form-control ss-mono"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="rpNewPassword" className="form-label small fw-semibold">
+                  New Password
+                </label>
+                <PasswordInput
+                  id="rpNewPassword"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 6 characters with letters & numbers"
+                  required
+                  autoComplete="new-password"
+                />
+              </div>
+              <div>
+                <label htmlFor="rpConfirmPassword" className="form-label small fw-semibold">
+                  Confirm New Password
+                </label>
+                <PasswordInput
+                  id="rpConfirmPassword"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  required
+                  autoComplete="new-password"
+                />
+              </div>
+              <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
+                {submitting ? 'Updating Password…' : 'Set New Password'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-link btn-sm text-decoration-none p-0"
+                onClick={() => {
+                  setFormError('');
+                  setStep('request');
+                }}
+              >
+                Request a new code
+              </button>
+            </form>
+          )}
+
+          <div className="text-center mt-4 small text-muted">
+            Remembered your password? <Link to="/login">Back to sign in</Link>
           </div>
         </section>
       </div>
