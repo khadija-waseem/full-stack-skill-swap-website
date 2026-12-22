@@ -1,0 +1,625 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'khaadeejaa2006@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isVerifiedAdminEmail()
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isShortString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidPrivacy(p) {
+      return p is map
+        && p.keys().hasAll(['showBio', 'showAvailability', 'showReviews', 'showOnlineStatus'])
+        && p.keys().hasOnly(['showBio', 'showAvailability', 'showReviews', 'showOnlineStatus'])
+        && p.showBio is bool
+        && p.showAvailability is bool
+        && p.showReviews is bool
+        && p.showOnlineStatus is bool;
+    }
+
+    function isValidNotifPrefs(p) {
+      return p is map
+        && p.keys().hasAll(['sessionRequests', 'sessionUpdates', 'messages', 'approachingReminders', 'credits', 'reviews'])
+        && p.keys().hasOnly(['sessionRequests', 'sessionUpdates', 'messages', 'approachingReminders', 'credits', 'reviews'])
+        && p.sessionRequests is bool
+        && p.sessionUpdates is bool
+        && p.messages is bool
+        && p.approachingReminders is bool
+        && p.credits is bool
+        && p.reviews is bool;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedIntList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+    }
+
+    function isBoundedSkillList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(d, uid) {
+      return d.keys().hasAll([
+          'uid', 'appId', 'name', 'bio', 'active', 'emailVerified', 'credits',
+          'teach', 'learn', 'days', 'timeSlots', 'availabilityStatus', 'privacy',
+          'joinedAt', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'appId', 'name', 'bio', 'active', 'emailVerified', 'credits',
+          'teach', 'learn', 'days', 'timeSlots', 'availabilityStatus', 'privacy',
+          'joinedAt', 'createdAt', 'updatedAt'
+        ])
+        && d.uid == uid
+        && d.appId is int && d.appId >= 1
+        && isShortString(d.name, 2, 100)
+        && isShortString(d.bio, 0, 1000)
+        && d.active is bool
+        && d.emailVerified is bool
+        && d.credits is int && d.credits >= 0 && d.credits <= 10000
+        && isBoundedSkillList(d.teach, 30)
+        && isBoundedSkillList(d.learn, 30)
+        && isBoundedStringList(d.days, 7)
+        && isBoundedStringList(d.timeSlots, 10)
+        && d.availabilityStatus in ['online', 'unavailable', 'offline']
+        && isValidPrivacy(d.privacy)
+        && isShortString(d.joinedAt, 10, 10)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d, uid) {
+      return d.keys().hasAll([
+          'uid', 'email', 'role', 'notificationPrefs', 'blockedUids', 'blockedUserIds', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'email', 'role', 'notificationPrefs', 'blockedUids', 'blockedUserIds', 'updatedAt'
+        ])
+        && d.uid == uid
+        && isShortString(d.email, 3, 160)
+        && d.role in ['user', 'admin']
+        && isValidNotifPrefs(d.notificationPrefs)
+        && isBoundedStringList(d.blockedUids, 100)
+        && isBoundedIntList(d.blockedUserIds, 100)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSession(d) {
+      return d.keys().hasAll([
+          'id', 'teacherUid', 'learnerUid', 'participantUids', 'teacherId', 'learnerId',
+          'skill', 'date', 'time', 'durationMins', 'notes', 'exchangeMode',
+          'status', 'byUid', 'by', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'teacherUid', 'learnerUid', 'participantUids', 'teacherId', 'learnerId',
+          'skill', 'date', 'time', 'durationMins', 'notes', 'exchangeMode',
+          'status', 'byUid', 'by', 'cancelReason', 'rescheduledFrom',
+          'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.teacherUid)
+        && isValidId(d.learnerUid)
+        && d.teacherUid != d.learnerUid
+        && d.participantUids is list && d.participantUids.size() == 2
+        && d.teacherUid in d.participantUids
+        && d.learnerUid in d.participantUids
+        && d.teacherId is int && d.teacherId >= 1
+        && d.learnerId is int && d.learnerId >= 1
+        && isShortString(d.skill, 1, 120)
+        && isShortString(d.date, 10, 10)
+        && isShortString(d.time, 1, 20)
+        && d.durationMins is int && d.durationMins >= 15 && d.durationMins <= 240
+        && isShortString(d.notes, 0, 1000)
+        && d.exchangeMode in ['mutual', 'credit']
+        && d.status in ['pending', 'accepted', 'rejected', 'completed', 'cancelled']
+        && isValidId(d.byUid)
+        && d.by is int && d.by >= 1
+        && (!('cancelReason' in d) || isShortString(d.cancelReason, 0, 500))
+        && (!('rescheduledFrom' in d) || isShortString(d.rescheduledFrom, 0, 100))
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMessage(d) {
+      return d.keys().hasAll([
+          'id', 'threadKey', 'senderUid', 'recipientUid', 'participantUids', 'from', 'text', 'at', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'threadKey', 'senderUid', 'recipientUid', 'participantUids', 'from', 'text', 'resourceId', 'at', 'createdAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isShortString(d.threadKey, 3, 120)
+        && isValidId(d.senderUid)
+        && isValidId(d.recipientUid)
+        && d.senderUid != d.recipientUid
+        && d.participantUids is list && d.participantUids.size() == 2
+        && d.senderUid in d.participantUids
+        && d.recipientUid in d.participantUids
+        && d.from is int && d.from >= 1
+        && isShortString(d.text, 1, 2000)
+        && (!('resourceId' in d) || d.resourceId == null || d.resourceId is int)
+        && d.at is int
+        && d.createdAt is timestamp;
+    }
+
+    function isValidReview(d) {
+      return d.keys().hasAll([
+          'id', 'toUid', 'fromUid', 'to', 'from', 'fromName', 'stars', 'text',
+          'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'toUid', 'fromUid', 'to', 'from', 'fromName', 'session', 'stars', 'text',
+          'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.toUid)
+        && isValidId(d.fromUid)
+        && d.fromUid != d.toUid
+        && d.to is int && d.to >= 1
+        && d.from is int && d.from >= 1
+        && isShortString(d.fromName, 1, 100)
+        && (!('session' in d) || d.session == null || d.session is int)
+        && d.stars is int && d.stars >= 1 && d.stars <= 5
+        && isShortString(d.text, 0, 1000)
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPlatformReview(d) {
+      return d.keys().hasAll([
+          'id', 'userUid', 'userId', 'authorName', 'stars', 'comment', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'userUid', 'userId', 'authorName', 'stars', 'comment', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.userUid)
+        && d.userId is int && d.userId >= 1
+        && isShortString(d.authorName, 2, 100)
+        && d.stars is int && d.stars >= 1 && d.stars <= 5
+        && isShortString(d.comment, 0, 1000)
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp;
+    }
+
+    function isValidTransaction(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'userId', 'type', 'amount', 'balanceAfter', 'skill',
+          'partnerName', 'description', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'userId', 'type', 'amount', 'balanceAfter', 'skill',
+          'partnerName', 'sessionId', 'description', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.ownerUid)
+        && d.userId is int && d.userId >= 1
+        && isShortString(d.type, 1, 40)
+        && d.amount is int && d.amount >= -100 && d.amount <= 100
+        && d.balanceAfter is int && d.balanceAfter >= 0 && d.balanceAfter <= 10000
+        && isShortString(d.skill, 1, 120)
+        && isShortString(d.partnerName, 1, 100)
+        && (!('sessionId' in d) || d.sessionId == null || d.sessionId is int)
+        && isShortString(d.description, 0, 300)
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp;
+    }
+
+    function isValidGoal(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'userId', 'skill', 'targetLevel', 'targetSessions',
+          'completedSessions', 'deadline', 'notes', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'userId', 'skill', 'targetLevel', 'targetSessions',
+          'completedSessions', 'deadline', 'notes', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.ownerUid)
+        && d.userId is int && d.userId >= 1
+        && isShortString(d.skill, 1, 120)
+        && d.targetLevel in ['Beginner', 'Intermediate', 'Advanced']
+        && d.targetSessions is int && d.targetSessions >= 1 && d.targetSessions <= 100
+        && d.completedSessions is int && d.completedSessions >= 0 && d.completedSessions <= 100
+        && isShortString(d.deadline, 10, 10)
+        && isShortString(d.notes, 0, 500)
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidResource(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'ownerId', 'ownerName', 'sharedWithName', 'visibleUids',
+          'title', 'type', 'skill', 'content', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'ownerId', 'ownerName', 'sharedWithUid', 'sharedWithId', 'sharedWithName',
+          'visibleUids', 'title', 'type', 'skill', 'url', 'content', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.ownerUid)
+        && d.ownerId is int && d.ownerId >= 1
+        && isShortString(d.ownerName, 1, 100)
+        && (!('sharedWithUid' in d) || d.sharedWithUid == null || isValidId(d.sharedWithUid))
+        && (!('sharedWithId' in d) || d.sharedWithId == null || d.sharedWithId is int)
+        && isShortString(d.sharedWithName, 1, 100)
+        && d.visibleUids is list && d.visibleUids.size() >= 1 && d.visibleUids.size() <= 2
+        && d.ownerUid in d.visibleUids
+        && isShortString(d.title, 1, 160)
+        && d.type in ['document', 'link', 'note']
+        && isShortString(d.skill, 1, 120)
+        && (!('url' in d) || d.url == null || isShortString(d.url, 0, 500))
+        && isShortString(d.content, 0, 4000)
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'fromUid', 'userId', 'category', 'title', 'message',
+          'linkView', 'read', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'fromUid', 'userId', 'category', 'title', 'message',
+          'linkView', 'read', 'createdAt', 'serverCreatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.ownerUid)
+        && isValidId(d.fromUid)
+        && d.userId is int && d.userId >= 1
+        && isShortString(d.category, 1, 40)
+        && isShortString(d.title, 1, 120)
+        && isShortString(d.message, 1, 500)
+        && isShortString(d.linkView, 1, 120)
+        && d.read is bool
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp;
+    }
+
+    function isValidReport(d) {
+      return d.keys().hasAll([
+          'id', 'reporterUid', 'reporterId', 'reporterName', 'reportedUid', 'reportedUserId',
+          'reportedUserName', 'reason', 'details', 'status', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'reporterUid', 'reporterId', 'reporterName', 'reportedUid', 'reportedUserId',
+          'reportedUserName', 'reason', 'details', 'status', 'adminNote', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.reporterUid)
+        && d.reporterId is int && d.reporterId >= 1
+        && isShortString(d.reporterName, 1, 100)
+        && isValidId(d.reportedUid)
+        && d.reportedUserId is int && d.reportedUserId >= 1
+        && isShortString(d.reportedUserName, 1, 100)
+        && d.reporterUid != d.reportedUid
+        && isShortString(d.reason, 1, 160)
+        && isShortString(d.details, 0, 1000)
+        && d.status in ['pending', 'resolved']
+        && (!('adminNote' in d) || d.adminNote == null || isShortString(d.adminNote, 0, 1000))
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTicket(d) {
+      return d.keys().hasAll([
+          'id', 'userUid', 'userId', 'userName', 'userEmail', 'category',
+          'subject', 'message', 'status', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'userUid', 'userId', 'userName', 'userEmail', 'category',
+          'subject', 'message', 'status', 'adminReply', 'repliedAt', 'createdAt', 'serverCreatedAt', 'updatedAt'
+        ])
+        && d.id is int && d.id >= 1
+        && isValidId(d.userUid)
+        && d.userId is int && d.userId >= 1
+        && isShortString(d.userName, 1, 100)
+        && isShortString(d.userEmail, 0, 160)
+        && isShortString(d.category, 1, 60)
+        && isShortString(d.subject, 1, 160)
+        && isShortString(d.message, 1, 2000)
+        && d.status in ['open', 'in_progress', 'resolved', 'closed']
+        && (!('adminReply' in d) || d.adminReply == null || isShortString(d.adminReply, 0, 2000))
+        && (!('repliedAt' in d) || d.repliedAt == null || isShortString(d.repliedAt, 0, 10))
+        && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().active == true
+        && incoming().credits == 3
+        && incoming().emailVerified == (request.auth.token.email_verified == true)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isSignedIn()
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().appId == existing().appId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'emailVerified', 'updatedAt']))
+          || (
+            isOwner(uid)
+            && incoming().active == existing().active
+            && (incoming().emailVerified == existing().emailVerified || incoming().emailVerified == (request.auth.token.email_verified == true))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'bio', 'teach', 'learn', 'days', 'timeSlots',
+              'availabilityStatus', 'privacy', 'emailVerified', 'credits', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(uid) && docId == 'account' && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(uid)
+          && docId == 'account'
+          && isOwner(uid)
+          && isValidUserPrivate(incoming(), uid)
+          && incoming().updatedAt == request.time
+          && (incoming().role == 'user' || (incoming().role == 'admin' && isVerifiedAdminEmail()));
+        allow update: if isValidId(uid)
+          && docId == 'account'
+          && isValidUserPrivate(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(uid)
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['notificationPrefs', 'blockedUids', 'blockedUserIds', 'email', 'updatedAt']))
+            || (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+    }
+
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids || isAdmin());
+      allow create: if isValidId(sessionId)
+        && isSignedIn()
+        && isValidSession(incoming())
+        && incoming().byUid == request.auth.uid
+        && request.auth.uid in incoming().participantUids
+        && incoming().status == 'pending'
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().teacherUid))
+        && exists(/databases/$(database)/documents/users/$(incoming().learnerUid));
+      allow update: if isValidId(sessionId)
+        && isSignedIn()
+        && isValidSession(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherUid == existing().teacherUid
+        && incoming().learnerUid == existing().learnerUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid in existing().participantUids
+            && existing().status in ['pending', 'accepted']
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['date', 'time', 'notes', 'rescheduledFrom', 'status', 'byUid', 'by', 'updatedAt'])
+                  && incoming().byUid == request.auth.uid)
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'updatedAt'])
+                  && incoming().status == 'cancelled')
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(messageId)
+        && isSignedIn()
+        && isValidMessage(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().recipientUid));
+      allow update, delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.toUid is string;
+      allow create: if isValidId(reviewId)
+        && isSignedIn()
+        && isValidReview(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().toUid));
+      allow update: if isValidId(reviewId)
+        && isSignedIn()
+        && isValidReview(incoming())
+        && existing().fromUid == request.auth.uid
+        && incoming().toUid == existing().toUid
+        && incoming().fromUid == existing().fromUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stars', 'text', 'createdAt', 'updatedAt']);
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isSignedIn() && existing().fromUid == request.auth.uid));
+    }
+
+    match /platformReviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if resource.data.stars >= 1;
+      allow create: if isValidId(reviewId)
+        && isSignedIn()
+        && isValidPlatformReview(incoming())
+        && incoming().userUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId)
+        && isSignedIn()
+        && isValidTransaction(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /goals/{goalId} {
+      allow get: if isValidId(goalId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(goalId)
+        && isSignedIn()
+        && isValidGoal(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(goalId)
+        && isSignedIn()
+        && isValidGoal(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['completedSessions', 'updatedAt']);
+      allow delete: if isValidId(goalId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    match /resources/{resourceId} {
+      allow get: if isValidId(resourceId) && isSignedIn() && (request.auth.uid in existing().visibleUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.visibleUids || isAdmin());
+      allow create: if isValidId(resourceId)
+        && isSignedIn()
+        && isValidResource(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(resourceId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(notifId)
+        && isSignedIn()
+        && isValidNotification(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().serverCreatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerUid));
+      allow update: if isValidId(notifId)
+        && isSignedIn()
+        && isValidNotification(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().fromUid == existing().fromUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notifId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (isAdmin() || existing().reporterUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.reporterUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isSignedIn()
+        && isValidReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidReport(incoming())
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().reportedUid == existing().reportedUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (isAdmin() || existing().userUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userUid == request.auth.uid);
+      allow create: if isValidId(ticketId)
+        && isSignedIn()
+        && isValidTicket(incoming())
+        && incoming().userUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().serverCreatedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isAdmin()
+        && isValidTicket(incoming())
+        && incoming().userUid == existing().userUid
+        && incoming().serverCreatedAt == existing().serverCreatedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'repliedAt', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

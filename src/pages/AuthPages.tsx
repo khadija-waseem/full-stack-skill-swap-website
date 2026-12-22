@@ -3,12 +3,27 @@ import { Link, useNavigate } from 'react-router-dom';
 import { PasswordInput } from '../components/PasswordInput';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
-import { apiRequest } from '../utils/api';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const GoogleSignInButton: React.FC<{ onClick: () => void; disabled: boolean; label: string }> = ({
+  onClick,
+  disabled,
+  label,
+}) => (
+  <button
+    type="button"
+    className="btn btn-outline-dark w-100 py-2 d-flex align-items-center justify-content-center gap-2 fw-semibold"
+    onClick={onClick}
+    disabled={disabled}
+  >
+    <i className="bi bi-google" aria-hidden="true" />
+    {label}
+  </button>
+);
+
 export const LoginPage: React.FC = () => {
-  const { login } = useSkillSwap();
+  const { login, loginWithGoogle } = useSkillSwap();
   const navigate = useNavigate();
   useDocumentTitle('Sign In');
 
@@ -49,6 +64,19 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleGoogle = async () => {
+    setFormError('');
+    setSubmitting(true);
+    try {
+      await loginWithGoogle();
+      navigate('/dashboard');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="row justify-content-center py-4">
       <div className="col-lg-5">
@@ -57,7 +85,7 @@ export const LoginPage: React.FC = () => {
             Welcome back
           </h1>
           <p className="text-muted small mb-4">
-            Sign in to manage your skills, sessions, and messages.
+            Sign in to your permanent SkillSwap account to manage skills, sessions, and calls.
           </p>
 
           {formError && (
@@ -65,6 +93,18 @@ export const LoginPage: React.FC = () => {
               {formError}
             </div>
           )}
+
+          <GoogleSignInButton
+            onClick={() => void handleGoogle()}
+            disabled={submitting}
+            label="Continue with Google"
+          />
+
+          <div className="d-flex align-items-center gap-3 my-4 text-muted small">
+            <hr className="flex-grow-1 m-0" />
+            <span>or sign in with email</span>
+            <hr className="flex-grow-1 m-0" />
+          </div>
 
           <form onSubmit={handleSubmit} noValidate className="d-grid gap-3">
             <div>
@@ -131,7 +171,7 @@ export const LoginPage: React.FC = () => {
 };
 
 export const RegisterPage: React.FC = () => {
-  const { register } = useSkillSwap();
+  const { register, loginWithGoogle } = useSkillSwap();
   const navigate = useNavigate();
   useDocumentTitle('Create Account');
 
@@ -182,6 +222,19 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
+  const handleGoogle = async () => {
+    setFormError('');
+    setSubmitting(true);
+    try {
+      await loginWithGoogle();
+      navigate('/skills');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="row justify-content-center py-4">
       <div className="col-lg-5">
@@ -190,8 +243,8 @@ export const RegisterPage: React.FC = () => {
             Create your account
           </h1>
           <p className="text-muted small mb-4">
-            Register with your name, email, and a protected password. New members receive 3 starter
-            credits.
+            Accounts are stored permanently in the cloud so they never disappear across restarts or
+            devices. New members receive 3 starter credits.
           </p>
 
           {formError && (
@@ -199,6 +252,18 @@ export const RegisterPage: React.FC = () => {
               {formError}
             </div>
           )}
+
+          <GoogleSignInButton
+            onClick={() => void handleGoogle()}
+            disabled={submitting}
+            label="Sign up with Google"
+          />
+
+          <div className="d-flex align-items-center gap-3 my-4 text-muted small">
+            <hr className="flex-grow-1 m-0" />
+            <span>or create with email</span>
+            <hr className="flex-grow-1 m-0" />
+          </div>
 
           <form onSubmit={handleSubmit} noValidate className="d-grid gap-3">
             <div>
@@ -323,89 +388,31 @@ export const RegisterPage: React.FC = () => {
 };
 
 export const ForgotPasswordPage: React.FC = () => {
-  const { addToast } = useSkillSwap();
-  const navigate = useNavigate();
+  const { sendPasswordReset, addToast } = useSkillSwap();
   useDocumentTitle('Reset Password');
 
-  const [step, setStep] = useState<'request' | 'reset'>('request');
   const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [infoMessage, setInfoMessage] = useState('');
-  const [emailSent, setEmailSent] = useState<boolean | null>(null);
+  const [sentMessage, setSentMessage] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const handleRequestCode = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    setInfoMessage('');
-    setEmailSent(null);
+    setSentMessage('');
     if (!EMAIL_REGEX.test(email.trim())) {
       setFormError('Please enter a valid email address.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ ok: boolean; emailConfigured: boolean; message: string }>(
-        '/api/auth/forgot-password',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim() }),
-        }
-      );
-      const sent = Boolean(res.emailConfigured);
-      setEmailSent(sent);
-      setInfoMessage(res.message);
-      addToast(
-        sent
-          ? 'Verification code sent! Please check your email inbox (expires in 15 minutes).'
-          : 'Reset request saved. Automatic email delivery is not configured yet—use Admin → Resets for a one-time code.',
-        sent ? 'success' : 'info'
-      );
-      setStep('reset');
+      await sendPasswordReset(email.trim());
+      const msg =
+        'If an email/password account exists for that address, a password reset link has been sent to your email inbox (check Spam/Junk too).';
+      setSentMessage(msg);
+      addToast('Password reset link sent to your email inbox!', 'success');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to start password reset.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    if (!EMAIL_REGEX.test(email.trim())) {
-      setFormError('Please enter a valid email address.');
-      return;
-    }
-    if (!/^\d{6}$/.test(code.trim())) {
-      setFormError('Please enter the 6-digit reset code.');
-      return;
-    }
-    if (newPassword.length < 6 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
-      setFormError('New password must be at least 6 characters and include a letter and a number.');
-      return;
-    }
-    if (confirmPassword !== newPassword) {
-      setFormError('Passwords do not match.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      await apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: email.trim(),
-          code: code.trim(),
-          newPassword,
-        }),
-      });
-      addToast('Password updated! Please sign in with your new password.', 'success');
-      navigate('/login');
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to reset password.');
+      setFormError(err instanceof Error ? err.message : 'Unable to send password reset email.');
     } finally {
       setSubmitting(false);
     }
@@ -419,28 +426,14 @@ export const ForgotPasswordPage: React.FC = () => {
             Reset your password
           </h1>
           <p className="text-muted small mb-4">
-            {step === 'request'
-              ? 'Enter your account email to request a 6-digit password reset code.'
-              : 'Enter the 6-digit reset code and choose a new password.'}
+            Enter your account email and we&apos;ll send a secure password reset link straight to
+            your inbox. (If you signed in with Google, just use <strong>Continue with Google</strong>.)
           </p>
 
-          {infoMessage && (
-            <div
-              className={`alert ${emailSent ? 'alert-success' : 'alert-warning'} small`}
-              role={emailSent ? 'status' : 'alert'}
-            >
-              <div className="fw-semibold mb-1">
-                {emailSent ? 'Verification Code Sent' : 'Email Delivery Not Configured Yet'}
-              </div>
-              <div>{infoMessage}</div>
-              {emailSent === false && (
-                <div className="mt-2">
-                  For security, reset codes are never shown publicly on this page. Ask the site administrator
-                  to issue a one-time code in <strong>Admin → Resets</strong>, or configure{' '}
-                  <span className="ss-mono">RESEND_API_KEY</span> and{' '}
-                  <span className="ss-mono">MAIL_FROM</span> to send codes directly to users&apos; email inboxes.
-                </div>
-              )}
+          {sentMessage && (
+            <div className="alert alert-success small" role="status">
+              <div className="fw-semibold mb-1">Check Your Email Inbox</div>
+              <div>{sentMessage}</div>
             </div>
           )}
 
@@ -450,111 +443,25 @@ export const ForgotPasswordPage: React.FC = () => {
             </div>
           )}
 
-          {step === 'request' ? (
-            <form onSubmit={(e) => void handleRequestCode(e)} noValidate className="d-grid gap-3">
-              <div>
-                <label htmlFor="fpEmail" className="form-label small fw-semibold">
-                  Email Address
-                </label>
-                <input
-                  id="fpEmail"
-                  type="email"
-                  className="form-control"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  required
-                />
-              </div>
-              <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
-                {submitting ? 'Submitting Request…' : 'Request Reset Code'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-link btn-sm text-decoration-none p-0"
-                onClick={() => {
-                  setFormError('');
-                  setStep('reset');
-                }}
-              >
-                Already have a 6-digit code?
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={(e) => void handleResetPassword(e)} noValidate className="d-grid gap-3">
-              <div>
-                <label htmlFor="rpEmail" className="form-label small fw-semibold">
-                  Email Address
-                </label>
-                <input
-                  id="rpEmail"
-                  type="email"
-                  className="form-control"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="rpCode" className="form-label small fw-semibold">
-                  6-Digit Reset Code
-                </label>
-                <input
-                  id="rpCode"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  className="form-control ss-mono"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="123456"
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="rpNewPassword" className="form-label small fw-semibold">
-                  New Password
-                </label>
-                <PasswordInput
-                  id="rpNewPassword"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimum 6 characters with letters & numbers"
-                  required
-                  autoComplete="new-password"
-                />
-              </div>
-              <div>
-                <label htmlFor="rpConfirmPassword" className="form-label small fw-semibold">
-                  Confirm New Password
-                </label>
-                <PasswordInput
-                  id="rpConfirmPassword"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter new password"
-                  required
-                  autoComplete="new-password"
-                />
-              </div>
-              <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
-                {submitting ? 'Updating Password…' : 'Set New Password'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-link btn-sm text-decoration-none p-0"
-                onClick={() => {
-                  setFormError('');
-                  setInfoMessage('');
-                  setEmailSent(null);
-                  setStep('request');
-                }}
-              >
-                Request a new code
-              </button>
-            </form>
-          )}
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="d-grid gap-3">
+            <div>
+              <label htmlFor="fpEmail" className="form-label small fw-semibold">
+                Email Address
+              </label>
+              <input
+                id="fpEmail"
+                type="email"
+                className="form-control"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                required
+              />
+            </div>
+            <button type="submit" className="btn-ss-primary py-2" disabled={submitting}>
+              {submitting ? 'Sending Reset Link…' : 'Send Password Reset Email'}
+            </button>
+          </form>
 
           <div className="text-center mt-4 small text-muted">
             Remembered your password? <Link to="/login">Back to sign in</Link>

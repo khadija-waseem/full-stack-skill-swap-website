@@ -1,10 +1,11 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { consumeWsTicket, extractToken, lookupUserByToken } from './auth';
+import { consumeWsTicketInfo, extractToken, lookupUserByToken } from './auth';
 import { db } from './db';
 
 interface ClientMeta {
   userId: number;
+  displayName?: string;
   socket: WebSocket;
 }
 
@@ -62,13 +63,13 @@ export function broadcastAll(event: string, payload: unknown): void {
   }
 }
 
-function authenticateUpgrade(req: IncomingMessage): number | null {
+function authenticateUpgrade(req: IncomingMessage): { userId: number; displayName?: string } | null {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
     const ticket = url.searchParams.get('ticket');
     if (ticket) {
-      const uid = consumeWsTicket(ticket);
-      if (uid) return uid;
+      const info = consumeWsTicketInfo(ticket);
+      if (info) return info;
     }
   } catch {
     // Ignore malformed URL
@@ -76,7 +77,7 @@ function authenticateUpgrade(req: IncomingMessage): number | null {
   const { token } = extractToken({ headers: req.headers });
   if (!token) return null;
   const found = lookupUserByToken(token);
-  return found ? found.user.id : null;
+  return found ? { userId: found.user.id, displayName: found.user.name } : null;
 }
 
 const CALL_SIGNAL_EVENTS = new Set([
@@ -109,11 +110,12 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws, req) => {
-    const userId = authenticateUpgrade(req);
-    if (!userId) {
+    const authInfo = authenticateUpgrade(req);
+    if (!authInfo) {
       ws.close(1008, 'Authentication required');
       return;
     }
+    const { userId, displayName } = authInfo;
 
     let bucket = clientsByUser.get(userId);
     if (!bucket) {
@@ -121,7 +123,7 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
       clientsByUser.set(userId, bucket);
     }
     bucket.add(ws);
-    wsMeta.set(ws, { userId, socket: ws });
+    wsMeta.set(ws, { userId, displayName, socket: ws });
 
     ws.send(
       JSON.stringify({
@@ -162,9 +164,16 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
             return;
           }
 
-          const senderRow = db.prepare('SELECT name FROM users WHERE id = ?').get(meta.userId) as
-            | { name: string }
-            | undefined;
+          let senderName = meta.displayName;
+          if (!senderName) {
+            const senderRow = db.prepare('SELECT name FROM users WHERE id = ?').get(meta.userId) as
+              | { name: string }
+              | undefined;
+            senderName = senderRow?.name;
+          }
+          if (!senderName && typeof parsed.payload?.fromName === 'string') {
+            senderName = parsed.payload.fromName.slice(0, 80);
+          }
 
           if (parsed.event === 'call:ring') {
             const targetSockets = clientsByUser.get(targetId);
@@ -181,7 +190,7 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
             emitToUser(targetId, 'call:ring', {
               ...(parsed.payload || {}),
               fromUserId: meta.userId,
-              fromName: senderRow?.name || 'Member',
+              fromName: senderName || 'Member',
             });
             emitToUser(meta.userId, 'call:ringing', {
               fromUserId: targetId,
@@ -192,7 +201,7 @@ export function attachRealtimeServer(server: HttpServer): WebSocketServer {
           emitToUser(targetId, parsed.event, {
             ...(parsed.payload || {}),
             fromUserId: meta.userId,
-            fromName: senderRow?.name || 'Member',
+            fromName: senderName || 'Member',
           });
         }
       } catch {

@@ -220,31 +220,23 @@ export const ProfilePage: React.FC = () => {
         title="Verify Email Address"
         onClose={() => setVerifyOpen(false)}
         onConfirm={handleVerify}
-        confirmLabel="Verify"
+        confirmLabel="I Have Verified"
       >
         <div className="d-grid gap-3">
           <div className="alert alert-info small mb-0">
-            Verification code for <strong>{currentUser.email}</strong>:{' '}
-            <strong className="ss-mono">{codePreview}</strong>
+            We sent a verification link to <strong>{currentUser.email}</strong>. Open your email
+            inbox (or spam folder), click the link, and then press <strong>I Have Verified</strong>.
+            {codePreview && codePreview !== 'EMAIL_SENT' && (
+              <div className="mt-1">
+                Code: <strong className="ss-mono">{codePreview}</strong>
+              </div>
+            )}
           </div>
           {codeError && (
             <div className="alert alert-danger small mb-0" role="alert">
               {codeError}
             </div>
           )}
-          <div>
-            <label htmlFor="vCodeInput" className="form-label small fw-semibold">
-              6-Digit Code
-            </label>
-            <input
-              id="vCodeInput"
-              type="text"
-              className="form-control ss-mono"
-              value={codeInput}
-              onChange={(e) => setCodeInput(e.target.value)}
-              placeholder="Enter 6-digit code"
-            />
-          </div>
         </div>
       </ModalDialog>
     </div>

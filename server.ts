@@ -7,8 +7,10 @@ import express, { type Request, type Response } from 'express';
 import {
   attachOptionalAuth,
   clearSessionCookie,
+  extractToken,
   issueSession,
   issueWsTicket,
+  lookupUserByToken,
   requireAdmin,
   requireAuth,
   revokeSession,
@@ -41,6 +43,7 @@ import {
   type UserRow,
 } from './server/db';
 import { attachRealtimeServer, broadcastAll, emitToUser, emitToUsers, getOnlineUserIds } from './server/realtime';
+import { uidToAppIdServer, verifyFirebaseIdToken } from './server/firebaseVerify';
 import type { Skill, SkillLevel, SessionStatus } from './src/types/skillswap';
 
 const app = express();
@@ -402,7 +405,19 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 
   const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
-  if (!row || !verifyPassword(password, row.password_hash)) {
+  if (!row) {
+    const totalUsers = (db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt;
+    if (totalUsers === 0) {
+      res.status(401).json({
+        error:
+          'No accounts are saved on this server yet (the local database may have restarted or reset). Please create your account again.',
+      });
+      return;
+    }
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+  if (!verifyPassword(password, row.password_hash)) {
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
@@ -451,8 +466,13 @@ async function sendResetEmailIfConfigured(toEmail: string, name: string, code: s
         text: `Hi ${name},\n\nYour SkillSwap password reset code is: ${code}\n\nThis code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
       }),
     });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      console.error(`[mail] Resend email request failed (HTTP ${resp.status}): ${errText.slice(0, 200)}`);
+    }
     return resp.ok;
-  } catch {
+  } catch (err) {
+    console.error('[mail] Resend email request error:', err instanceof Error ? err.message : err);
     return false;
   }
 }
@@ -475,6 +495,15 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
   }
 
   const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
+  const totalUsers = (db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt;
+  if (totalUsers === 0) {
+    res.status(404).json({
+      error:
+        'No accounts are saved on this server yet (the local database may have restarted or reset). Please create your account again instead of resetting a password.',
+    });
+    return;
+  }
+
   const genericMessage = emailConfigured
     ? 'If an account exists for that email, we sent a 6-digit reset code. It expires in 15 minutes.'
     : 'If an account exists for that email, a reset request has been created. Please request your 6-digit reset code from the site administrator.';
@@ -595,9 +624,32 @@ app.post('/api/auth/reset-password', (req: Request, res: Response) => {
   res.json({ ok: true, message: 'Password updated successfully. You can now sign in.' });
 });
 
-app.post('/api/ws-ticket', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const ticket = issueWsTicket(req.authUser!.id);
-  res.json({ ticket });
+app.post('/api/ws-ticket', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const rawToken = authHeader.slice(7).trim();
+    const verified = await verifyFirebaseIdToken(rawToken);
+    if (verified) {
+      const appId = uidToAppIdServer(verified.uid);
+      const requestedName =
+        typeof req.body?.name === 'string' && req.body.name.trim()
+          ? req.body.name.trim().slice(0, 80)
+          : verified.name || verified.email?.split('@')[0] || 'Member';
+      const ticket = issueWsTicket(appId, requestedName);
+      res.json({ ticket, appId });
+      return;
+    }
+  }
+  const { token } = extractToken(req);
+  if (token) {
+    const found = lookupUserByToken(token);
+    if (found) {
+      const ticket = issueWsTicket(found.user.id, found.user.name);
+      res.json({ ticket, appId: found.user.id });
+      return;
+    }
+  }
+  res.status(401).json({ error: 'Authentication required. Please sign in.' });
 });
 
 app.get('/api/bootstrap', requireAuth, (req: AuthenticatedRequest, res: Response) => {

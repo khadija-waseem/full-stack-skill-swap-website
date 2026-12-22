@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public SkillSwap member profile (no PII such as email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "active": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "credits": { "type": "integer" },
+        "teach": { "type": "array" },
+        "learn": { "type": "array" },
+        "days": { "type": "array" },
+        "timeSlots": { "type": "array" },
+        "availabilityStatus": { "type": "string", "enum": ["online", "unavailable", "offline"] },
+        "privacy": { "type": "object" },
+        "joinedAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "appId", "name", "bio", "active", "emailVerified", "credits", "teach", "learn", "days", "timeSlots", "availabilityStatus", "privacy", "joinedAt", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII and preferences accessible only by the account owner or an administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "notificationPrefs": { "type": "object" },
+        "blockedUids": { "type": "array" },
+        "blockedUserIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "notificationPrefs", "blockedUids", "blockedUserIds", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server/console-managed administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Skill exchange session between two registered members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "teacherUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "learnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "teacherId": { "type": "integer" },
+        "learnerId": { "type": "integer" },
+        "skill": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "durationMins": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "exchangeMode": { "type": "string", "enum": ["mutual", "credit"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "completed", "cancelled"] },
+        "byUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "by": { "type": "integer" },
+        "cancelReason": { "type": "string", "maxLength": 500 },
+        "rescheduledFrom": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherUid", "learnerUid", "participantUids", "teacherId", "learnerId", "skill", "date", "time", "durationMins", "notes", "exchangeMode", "status", "byUid", "by", "createdAt", "serverCreatedAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable peer-to-peer chat message between two members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "threadKey": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "from": { "type": "integer" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "resourceId": { "type": "integer" },
+        "at": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadKey", "senderUid", "recipientUid", "participantUids", "from", "text", "at", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Real interaction-based peer rating driving member average stars.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "to": { "type": "integer" },
+        "from": { "type": "integer" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "session": { "type": "integer" },
+        "stars": { "type": "integer" },
+        "text": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "toUid", "fromUid", "to", "from", "fromName", "stars", "text", "createdAt", "serverCreatedAt", "updatedAt"]
+    },
+    "PlatformReview": {
+      "title": "PlatformReview",
+      "description": "Public experience review displayed on the home page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "integer" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "stars": { "type": "integer" },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "userId", "authorName", "stars", "comment", "createdAt", "serverCreatedAt"]
+    },
+    "CreditTransaction": {
+      "title": "CreditTransaction",
+      "description": "Immutable skill credit ledger entry owned by a member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "integer" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "amount": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "skill": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "partnerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sessionId": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "userId", "type", "amount", "balanceAfter", "skill", "partnerName", "description", "createdAt", "serverCreatedAt"]
+    },
+    "LearningGoal": {
+      "title": "LearningGoal",
+      "description": "Personal skill learning goal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "integer" },
+        "skill": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetLevel": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "targetSessions": { "type": "integer" },
+        "completedSessions": { "type": "integer" },
+        "deadline": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "userId", "skill", "targetLevel", "targetSessions", "completedSessions", "deadline", "notes", "createdAt", "serverCreatedAt", "updatedAt"]
+    },
+    "LearningResource": {
+      "title": "LearningResource",
+      "description": "Study note, link, or document shared between members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "integer" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sharedWithUid": { "type": "string", "maxLength": 128 },
+        "sharedWithId": { "type": "integer" },
+        "sharedWithName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "visibleUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["document", "link", "note"] },
+        "skill": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 500 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "ownerId", "ownerName", "sharedWithName", "visibleUids", "title", "type", "skill", "content", "createdAt", "serverCreatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification delivered to a member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "integer" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "linkView": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "fromUid", "userId", "category", "title", "message", "linkView", "read", "createdAt", "serverCreatedAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Community moderation report reviewed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "integer" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "reportedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedUserId": { "type": "integer" },
+        "reportedUserName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "reporterId", "reporterName", "reportedUid", "reportedUserId", "reportedUserName", "reason", "details", "status", "createdAt", "serverCreatedAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support ticket submitted by a member and answered by an administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "integer" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "repliedAt": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "userId", "userName", "userEmail", "category", "subject", "message", "status", "createdAt", "serverCreatedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Public profile for each SkillSwap member." },
+    "/users/{uid}/private/account": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Private PII (email, role, notificationPrefs, block list)." },
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin role marker docs." },
+    "/sessions/{sessionId}": { "schema": { "$ref": "#/entities/SessionRecord" }, "description": "Skill exchange sessions." },
+    "/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Peer-to-peer chat messages." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Peer interaction reviews." },
+    "/platformReviews/{reviewId}": { "schema": { "$ref": "#/entities/PlatformReview" }, "description": "Public platform reviews on the home page." },
+    "/transactions/{txId}": { "schema": { "$ref": "#/entities/CreditTransaction" }, "description": "Skill credit ledger." },
+    "/goals/{goalId}": { "schema": { "$ref": "#/entities/LearningGoal" }, "description": "Member learning goals." },
+    "/resources/{resourceId}": { "schema": { "$ref": "#/entities/LearningResource" }, "description": "Shared learning resources." },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Member notifications." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/UserReport" }, "description": "Moderation reports." },
+    "/tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets." }
+  }
+}

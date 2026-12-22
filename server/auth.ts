@@ -178,22 +178,27 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
 }
 
 // Short-lived one-time WebSocket auth tickets for clients without cookies
-const wsTickets = new Map<string, { userId: number; expiresAt: number }>();
+const wsTickets = new Map<string, { userId: number; displayName?: string; expiresAt: number }>();
 
-export function issueWsTicket(userId: number): string {
+export function issueWsTicket(userId: number, displayName?: string): string {
   const now = Date.now();
   for (const [k, v] of wsTickets.entries()) {
     if (v.expiresAt < now) wsTickets.delete(k);
   }
   const ticket = crypto.randomBytes(24).toString('hex');
-  wsTickets.set(ticket, { userId, expiresAt: now + 30_000 });
+  wsTickets.set(ticket, { userId, displayName, expiresAt: now + 30_000 });
   return ticket;
 }
 
-export function consumeWsTicket(ticket: string): number | null {
+export function consumeWsTicketInfo(ticket: string): { userId: number; displayName?: string } | null {
   const entry = wsTickets.get(ticket);
   if (!entry) return null;
   wsTickets.delete(ticket);
   if (entry.expiresAt < Date.now()) return null;
-  return entry.userId;
+  return { userId: entry.userId, displayName: entry.displayName };
+}
+
+export function consumeWsTicket(ticket: string): number | null {
+  const info = consumeWsTicketInfo(ticket);
+  return info ? info.userId : null;
 }

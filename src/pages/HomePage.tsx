@@ -4,6 +4,9 @@ import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
 import type { PlatformReview } from '../types/skillswap';
 import { apiRequest } from '../utils/api';
+import { fetchPlatformReviews, submitPlatformReview } from '../services/firestoreData';
+import { uidToAppId } from '../utils/firebaseHelpers';
+import { auth } from '../firebase';
 
 interface PublicStats {
   members: number;
@@ -84,7 +87,6 @@ export const HomePage: React.FC = () => {
   const [ratingAvg, setRatingAvg] = useState(0);
   const [ratingCount, setRatingCount] = useState(0);
 
-  const [authorName, setAuthorName] = useState('');
   const [stars, setStars] = useState(0);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -93,14 +95,22 @@ export const HomePage: React.FC = () => {
 
   const loadCommunityData = useCallback(async () => {
     try {
-      const [statsRes, revRes] = await Promise.all([
-        apiRequest<PublicStats>('/api/public/stats'),
-        apiRequest<{ count: number; average: number; reviews: PlatformReview[] }>('/api/platform-reviews'),
+      const [revRes, statsRes] = await Promise.all([
+        fetchPlatformReviews(),
+        apiRequest<PublicStats>('/api/public/stats').catch(() => null),
       ]);
-      setStats(statsRes);
       setReviews(revRes.reviews);
       setRatingAvg(revRes.average);
       setRatingCount(revRes.count);
+      setStats({
+        members: statsRes?.members ?? 0,
+        sessions: statsRes?.sessions ?? 0,
+        resources: statsRes?.resources ?? 0,
+        onlineNow: statsRes?.onlineNow ?? 0,
+        ratingCount: revRes.count,
+        ratingAverage: revRes.average,
+        recentRatings: revRes.reviews.slice(0, 6),
+      });
     } catch {
       // Keep UI clean if backend is still initializing
     }
@@ -114,11 +124,11 @@ export const HomePage: React.FC = () => {
     e.preventDefault();
     setReviewError('');
     setReviewSaved(false);
-    const nameToSend = currentUser ? currentUser.name : authorName.trim();
-    if (nameToSend.length < 2) {
-      setReviewError('Please enter your name (at least 2 characters).');
+    if (!currentUser || !auth.currentUser) {
+      setReviewError('Please sign in first to submit a verified platform review.');
       return;
     }
+    const nameToSend = currentUser.name;
     if (stars < 1 || stars > 5) {
       setReviewError('Please select a star rating from 1 to 5.');
       return;
@@ -129,32 +139,32 @@ export const HomePage: React.FC = () => {
     }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ review: PlatformReview; count: number; average: number }>(
-        '/api/platform-reviews',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            authorName: nameToSend,
-            stars,
-            comment: comment.trim(),
-          }),
-        }
+      const saved = await submitPlatformReview(
+        auth.currentUser.uid,
+        uidToAppId(auth.currentUser.uid),
+        nameToSend,
+        stars,
+        comment.trim()
       );
-      setRatingCount(res.count);
-      setRatingAvg(res.average);
-      setReviews((prev) => [res.review, ...prev.filter((r) => r.id !== res.review.id)]);
+      const nextReviews = [saved, ...reviews.filter((r) => r.id !== saved.id)];
+      const nextCount = nextReviews.length;
+      const nextAverage = nextCount
+        ? Number((nextReviews.reduce((sum, r) => sum + r.stars, 0) / nextCount).toFixed(1))
+        : 0;
+      setRatingCount(nextCount);
+      setRatingAvg(nextAverage);
+      setReviews(nextReviews);
       setStats((prev) =>
         prev
           ? {
               ...prev,
-              ratingCount: res.count,
-              ratingAverage: res.average,
+              ratingCount: nextCount,
+              ratingAverage: nextAverage,
             }
           : prev
       );
       setComment('');
       setStars(0);
-      if (!currentUser) setAuthorName('');
       setReviewSaved(true);
       addToast('Thank you for rating your experience!', 'success');
     } catch (err) {
@@ -346,66 +356,60 @@ export const HomePage: React.FC = () => {
                 </div>
               )}
 
-              <form onSubmit={(e) => void handleSubmitExperience(e)} noValidate className="d-grid gap-3">
-                {!currentUser && (
+              {currentUser ? (
+                <form onSubmit={(e) => void handleSubmitExperience(e)} noValidate className="d-grid gap-3">
                   <div>
-                    <label htmlFor="expName" className="form-label small fw-semibold">
-                      Your Name
+                    <span className="form-label small fw-semibold d-block mb-1">
+                      Your Rating {stars > 0 ? `(${stars}/5)` : '(select 1–5 stars)'}
+                    </span>
+                    <div className="d-flex flex-wrap gap-2" role="group" aria-label="Choose rating stars">
+                      {[1, 2, 3, 4, 5].map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={`btn btn-sm ${value <= stars ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
+                          onClick={() => {
+                            setStars(value);
+                            if (reviewError) setReviewError('');
+                          }}
+                          aria-pressed={value === stars}
+                          aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
+                        >
+                          {value <= stars ? '★' : '☆'} {value}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="expComment" className="form-label small fw-semibold">
+                      Your Experience
                     </label>
-                    <input
-                      id="expName"
-                      type="text"
+                    <textarea
+                      id="expComment"
                       className="form-control"
-                      value={authorName}
-                      onChange={(e) => setAuthorName(e.target.value)}
-                      placeholder="Enter your name"
+                      rows={3}
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      placeholder="What did you like or what can we improve?"
                       required
                     />
                   </div>
-                )}
 
-                <div>
-                  <span className="form-label small fw-semibold d-block mb-1">
-                    Your Rating {stars > 0 ? `(${stars}/5)` : '(select 1–5 stars)'}
-                  </span>
-                  <div className="d-flex flex-wrap gap-2" role="group" aria-label="Choose rating stars">
-                    {[1, 2, 3, 4, 5].map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className={`btn btn-sm ${value <= stars ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
-                        onClick={() => {
-                          setStars(value);
-                          if (reviewError) setReviewError('');
-                        }}
-                        aria-pressed={value === stars}
-                        aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
-                      >
-                        {value <= stars ? '★' : '☆'} {value}
-                      </button>
-                    ))}
-                  </div>
+                  <button type="submit" className="btn-ss-primary" disabled={submitting}>
+                    {submitting ? 'Submitting…' : 'Submit Experience Rating'}
+                  </button>
+                </form>
+              ) : (
+                <div className="p-3 border rounded-3 text-center">
+                  <p className="small text-secondary mb-3">
+                    Sign in to share a verified rating about your SkillSwap experience.
+                  </p>
+                  <Link to="/login" className="btn-ss-primary d-inline-block">
+                    Sign In to Rate
+                  </Link>
                 </div>
-
-                <div>
-                  <label htmlFor="expComment" className="form-label small fw-semibold">
-                    Your Experience
-                  </label>
-                  <textarea
-                    id="expComment"
-                    className="form-control"
-                    rows={3}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="What did you like or what can we improve?"
-                    required
-                  />
-                </div>
-
-                <button type="submit" className="btn-ss-primary" disabled={submitting}>
-                  {submitting ? 'Submitting…' : 'Submit Experience Rating'}
-                </button>
-              </form>
+              )}
             </article>
           </div>
 

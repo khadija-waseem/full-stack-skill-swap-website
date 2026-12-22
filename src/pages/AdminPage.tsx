@@ -1,22 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { ModalDialog } from '../components/ModalDialog';
 import { SegmentedFilter } from '../components/SegmentedFilter';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
-import { apiRequest } from '../utils/api';
 
-type AdminTab = 'users' | 'resets' | 'reports' | 'tickets';
-
-interface PasswordResetRequest {
-  id: number;
-  userId: number;
-  name: string;
-  email: string;
-  expiresAt: number;
-  attempts: number;
-  createdAt: number;
-}
+type AdminTab = 'users' | 'reports' | 'tickets';
 
 export const AdminPage: React.FC = () => {
   const {
@@ -28,6 +17,7 @@ export const AdminPage: React.FC = () => {
     adminToggleVerified,
     adminResolveReport,
     adminRespondTicket,
+    sendPasswordReset,
     addToast,
   } = useSkillSwap();
   useDocumentTitle('Administrator Console');
@@ -41,38 +31,20 @@ export const AdminPage: React.FC = () => {
   const [ticketStatus, setTicketStatus] = useState('resolved');
   const [adminReply, setAdminReply] = useState('');
 
-  const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>([]);
-  const [issuedReset, setIssuedReset] = useState<{ code: string; email: string; name: string; expiresAt: number } | null>(null);
-
-  const loadResetRequests = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ requests: PasswordResetRequest[] }>('/api/admin/password-resets');
-      setResetRequests(res.requests);
-    } catch {
-      // Ignore silent refresh error
-    }
-  }, []);
-
-  useEffect(() => {
-    if (currentUser?.role === 'admin' && tab === 'resets') {
-      void loadResetRequests();
-    }
-  }, [currentUser?.role, tab, loadResetRequests]);
-
   if (currentUser?.role !== 'admin') {
     return <Navigate to="/dashboard" replace />;
   }
 
-  const handleIssueCode = async (userId: number) => {
+  const handleSendResetEmail = async (email: string) => {
+    if (!email) {
+      addToast('This account uses Google Sign-In or has no email on file.', 'info');
+      return;
+    }
     try {
-      const res = await apiRequest<{ code: string; email: string; name: string; expiresAt: number }>(
-        `/api/admin/users/${userId}/issue-reset-code`,
-        { method: 'POST' }
-      );
-      setIssuedReset(res);
-      void loadResetRequests();
+      await sendPasswordReset(email);
+      addToast(`Password reset email sent to ${email}`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Unable to generate reset code.', 'danger');
+      addToast(err instanceof Error ? err.message : 'Unable to send reset email.', 'danger');
     }
   };
 
@@ -85,7 +57,7 @@ export const AdminPage: React.FC = () => {
         <div>
           <h1 className="h2 fw-bold mb-1">Administrator Console</h1>
           <p className="text-muted mb-0">
-            Manage community members, password reset requests, safety reports, and support tickets.
+            Manage community members, safety reports, and support tickets.
           </p>
         </div>
         <SegmentedFilter<AdminTab>
@@ -94,7 +66,6 @@ export const AdminPage: React.FC = () => {
           onChange={setTab}
           options={[
             { key: 'users', label: `Users (${adminUsers.length})` },
-            { key: 'resets', label: `Resets (${resetRequests.length})` },
             { key: 'reports', label: `Reports (${pendingReports})` },
             { key: 'tickets', label: `Support (${openTickets})` },
           ]}
@@ -119,7 +90,7 @@ export const AdminPage: React.FC = () => {
                   <tr key={u.id}>
                     <td>
                       <strong>{u.name}</strong>
-                      <div className="small text-muted">{u.email}</div>
+                      <div className="small text-muted">{u.email || 'Member profile'}</div>
                     </td>
                     <td className="small ss-mono">
                       {u.teach.length}T / {u.learn.length}L
@@ -138,13 +109,13 @@ export const AdminPage: React.FC = () => {
                     </td>
                     <td className="text-end">
                       <div className="d-inline-flex gap-2">
-                        {u.active && (
+                        {u.active && u.email && (
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-secondary"
-                            onClick={() => void handleIssueCode(u.id)}
+                            onClick={() => void handleSendResetEmail(u.email)}
                           >
-                            Reset Code
+                            Send Reset Email
                           </button>
                         )}
                         <button
@@ -167,46 +138,6 @@ export const AdminPage: React.FC = () => {
               )}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {tab === 'resets' && (
-        <div className="ss-card">
-          <div className="d-flex justify-content-between align-items-center mb-3">
-            <h2 className="h6 fw-bold mb-0">Active Password Reset Requests</h2>
-            <button
-              type="button"
-              className="btn-ss-outline btn-sm"
-              onClick={() => void loadResetRequests()}
-            >
-              Refresh
-            </button>
-          </div>
-          {resetRequests.length ? (
-            resetRequests.map((req) => (
-              <div
-                key={req.id}
-                className="p-3 border rounded-3 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2"
-              >
-                <div>
-                  <strong className="d-block">{req.name}</strong>
-                  <div className="small text-muted">{req.email}</div>
-                  <div className="small text-muted ss-mono">
-                    Expires {new Date(req.expiresAt).toLocaleTimeString()} · Attempts: {req.attempts}/5
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn-ss-primary btn-sm"
-                  onClick={() => void handleIssueCode(req.userId)}
-                >
-                  Generate One-Time Code
-                </button>
-              </div>
-            ))
-          ) : (
-            <p className="small text-muted mb-0">No active password reset requests right now.</p>
-          )}
         </div>
       )}
 
@@ -272,28 +203,6 @@ export const AdminPage: React.FC = () => {
           )}
         </div>
       )}
-
-      <ModalDialog
-        isOpen={Boolean(issuedReset)}
-        title="One-Time Password Reset Code"
-        onClose={() => setIssuedReset(null)}
-        onConfirm={() => setIssuedReset(null)}
-        confirmLabel="Done"
-      >
-        {issuedReset && (
-          <div className="d-grid gap-2">
-            <p className="small text-secondary mb-1">
-              Share this one-time code privately with <strong>{issuedReset.name}</strong> ({issuedReset.email}):
-            </p>
-            <div className="p-3 bg-light border rounded text-center ss-mono h3 fw-bold mb-1">
-              {issuedReset.code}
-            </div>
-            <p className="small text-muted mb-0">
-              Expires at {new Date(issuedReset.expiresAt).toLocaleTimeString()} (15 minutes). Generating a new code invalidates the previous one.
-            </p>
-          </div>
-        )}
-      </ModalDialog>
 
       <ModalDialog
         isOpen={reportId !== null}

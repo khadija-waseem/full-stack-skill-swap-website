@@ -623,6 +623,11 @@ try {
   if (existingLegacy.cnt > 0) {
     db.exec('BEGIN IMMEDIATE;');
     db.prepare(`DELETE FROM users WHERE email IN (${placeholders})`).run(...LEGACY_SEED_EMAILS);
+    db.prepare('DELETE FROM tickets WHERE user_id NOT IN (SELECT id FROM users)').run();
+    db.prepare(
+      'DELETE FROM reports WHERE reporter_id NOT IN (SELECT id FROM users) OR reported_user_id NOT IN (SELECT id FROM users)'
+    ).run();
+    db.prepare('DELETE FROM transactions WHERE user_id NOT IN (SELECT id FROM users)').run();
     db.exec('COMMIT;');
   }
 } catch {
