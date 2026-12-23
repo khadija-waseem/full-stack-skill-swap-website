@@ -11,21 +11,38 @@ const STAR_LABELS: Record<number, string> = {
 };
 
 export const InteractionRatingModal: React.FC = () => {
-  const { ratingPrompt, dismissRatingPrompt, addReview } = useSkillSwap();
+  const { currentUser, allMembers, ratingPrompt, dismissRatingPrompt, addReview } = useSkillSwap();
   const [stars, setStars] = useState(0);
   const [text, setText] = useState('');
+  const [previousStars, setPreviousStars] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (ratingPrompt) {
-      // Start at 0 so users always pick an honest rating rather than a pre-filled default
-      setStars(0);
-      setText('');
+      const target = allMembers.find((u) => u.id === ratingPrompt.targetUserId);
+      const existing =
+        currentUser && target
+          ? target.reviews.find(
+              (r) =>
+                r.from === currentUser.id &&
+                r.session === (ratingPrompt.sessionId ?? null)
+            )
+          : undefined;
+      if (existing) {
+        setStars(Math.min(5, Math.max(1, Math.round(existing.stars))));
+        setText(existing.text || '');
+        setPreviousStars(Math.min(5, Math.max(1, Math.round(existing.stars))));
+      } else {
+        // Start at 0 so users always pick an honest rating rather than a pre-filled default
+        setStars(0);
+        setText('');
+        setPreviousStars(null);
+      }
       setError('');
       setSaving(false);
     }
-  }, [ratingPrompt]);
+  }, [ratingPrompt, currentUser, allMembers]);
 
   if (!ratingPrompt) return null;
 
@@ -53,12 +70,23 @@ export const InteractionRatingModal: React.FC = () => {
       title={`How was your experience with ${ratingPrompt.targetName}?`}
       onClose={dismissRatingPrompt}
       onConfirm={() => void handleSubmit()}
-      confirmLabel={saving ? 'Saving…' : 'Submit Rating'}
+      confirmLabel={saving ? 'Saving…' : previousStars ? 'Update Rating' : 'Submit Rating'}
+      confirmDisabled={saving}
     >
       <div className="d-grid gap-3">
         <p className="small text-secondary mb-0">
-          Rate your interaction from <strong>{ratingPrompt.contextLabel}</strong>. Your feedback
-          updates {ratingPrompt.targetName}&apos;s live average rating for everyone.
+          {previousStars ? (
+            <>
+              You previously rated <strong>{ratingPrompt.targetName}</strong>{' '}
+              <strong className="ss-mono">{previousStars}/5</strong>. Select a new star count to
+              update your rating.
+            </>
+          ) : (
+            <>
+              Rate your interaction from <strong>{ratingPrompt.contextLabel}</strong>. The exact
+              stars you choose will be saved to {ratingPrompt.targetName}&apos;s profile.
+            </>
+          )}
         </p>
 
         {error && (
@@ -78,7 +106,7 @@ export const InteractionRatingModal: React.FC = () => {
                 <button
                   key={value}
                   type="button"
-                  className={`btn btn-sm ${active ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
+                  className={`btn btn-sm d-inline-flex align-items-center gap-1 ${active ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
                   onClick={() => {
                     setStars(value);
                     if (error) setError('');
@@ -86,7 +114,8 @@ export const InteractionRatingModal: React.FC = () => {
                   aria-pressed={value === stars}
                   aria-label={`${value} ${value === 1 ? 'star' : 'stars'} — ${STAR_LABELS[value]}`}
                 >
-                  {active ? '★' : '☆'} {value}
+                  <i className={`bi ${active ? 'bi-star-fill' : 'bi-star'}`} aria-hidden="true" />
+                  <span>{value}</span>
                 </button>
               );
             })}

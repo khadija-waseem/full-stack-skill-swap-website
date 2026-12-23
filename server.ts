@@ -195,6 +195,26 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.get('/api/rtc-config', (_req, res) => {
+  const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
+  ];
+  const turnUrl = process.env.TURN_URL?.trim();
+  const turnUser = process.env.TURN_USERNAME?.trim();
+  const turnCred = process.env.TURN_CREDENTIAL?.trim();
+  if (turnUrl && turnUser && turnCred) {
+    iceServers.push({
+      urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean),
+      username: turnUser,
+      credential: turnCred,
+    });
+  }
+  res.json({ iceServers });
+});
+
 app.get('/api/public/stats', (_req, res) => {
   const members = (db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE active = 1").get() as { cnt: number }).cnt;
   const sessions = (db.prepare('SELECT COUNT(*) AS cnt FROM sessions').get() as { cnt: number }).cnt;

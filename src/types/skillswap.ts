@@ -151,6 +151,9 @@ export interface LearningResource {
   url?: string;
   content: string;
   fileName?: string;
+  fileType?: string;
+  fileSize?: number;
+  hasFile?: boolean;
   createdAt: string;
 }
 

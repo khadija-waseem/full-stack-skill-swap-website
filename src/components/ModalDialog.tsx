@@ -7,6 +7,7 @@ interface ModalDialogProps {
   onClose: () => void;
   onConfirm?: () => void;
   confirmLabel?: string;
+  confirmDisabled?: boolean;
   hideFooter?: boolean;
   children: React.ReactNode;
 }
@@ -17,6 +18,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   onClose,
   onConfirm,
   confirmLabel = 'Confirm',
+  confirmDisabled = false,
   hideFooter = false,
   children,
 }) => {
@@ -58,11 +60,16 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         <div className="p-4">{children}</div>
         {!hideFooter && (
           <div className="d-flex justify-content-end gap-2 px-4 py-3 border-top bg-light rounded-bottom">
-            <button type="button" className="btn-ss-outline" onClick={onClose}>
+            <button type="button" className="btn-ss-outline" onClick={onClose} disabled={confirmDisabled}>
               Cancel
             </button>
             {onConfirm && (
-              <button type="button" className="btn-ss-primary" onClick={onConfirm}>
+              <button
+                type="button"
+                className="btn-ss-primary"
+                onClick={onConfirm}
+                disabled={confirmDisabled}
+              >
                 {confirmLabel}
               </button>
             )}

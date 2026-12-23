@@ -290,6 +290,7 @@ export async function submitPlatformReview(
   const docId = `pr_${uid}_${id}`;
   const safeName = authorName.trim().slice(0, 100) || 'Member';
   const safeComment = comment.trim().slice(0, 1000);
+  const safeStars = Math.min(5, Math.max(1, Math.round(stars)));
 
   try {
     await setDoc(doc(db, 'platformReviews', docId), {
@@ -297,12 +298,12 @@ export async function submitPlatformReview(
       userUid: uid,
       userId,
       authorName: safeName,
-      stars: Math.min(5, Math.max(1, Math.round(stars))),
+      stars: safeStars,
       comment: safeComment,
       createdAt,
       serverCreatedAt: serverTimestamp(),
     });
-    return { id, userId, authorName: safeName, stars, comment: safeComment, createdAt };
+    return { id, userId, authorName: safeName, stars: safeStars, comment: safeComment, createdAt };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `platformReviews/${docId}`);
   }

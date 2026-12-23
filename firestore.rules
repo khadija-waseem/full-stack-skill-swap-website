@@ -278,7 +278,9 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'id', 'ownerUid', 'ownerId', 'ownerName', 'sharedWithUid', 'sharedWithId', 'sharedWithName',
-          'visibleUids', 'title', 'type', 'skill', 'url', 'content', 'createdAt', 'serverCreatedAt'
+          'visibleUids', 'title', 'type', 'skill', 'url', 'content',
+          'fileName', 'fileType', 'fileSize', 'hasFile',
+          'createdAt', 'serverCreatedAt'
         ])
         && d.id is int && d.id >= 1
         && isValidId(d.ownerUid)
@@ -294,7 +296,26 @@ service cloud.firestore {
         && isShortString(d.skill, 1, 120)
         && (!('url' in d) || d.url == null || isShortString(d.url, 0, 500))
         && isShortString(d.content, 0, 4000)
+        && (!('fileName' in d) || d.fileName == null || isShortString(d.fileName, 0, 200))
+        && (!('fileType' in d) || d.fileType == null || isShortString(d.fileType, 0, 120))
+        && (!('fileSize' in d) || d.fileSize == null || (d.fileSize is int && d.fileSize >= 0 && d.fileSize <= 512000))
+        && (!('hasFile' in d) || d.hasFile is bool)
         && isShortString(d.createdAt, 10, 10)
+        && d.serverCreatedAt is timestamp;
+    }
+
+    function isValidResourceFile(d) {
+      return d.keys().hasAll([
+          'ownerUid', 'fileName', 'fileType', 'fileSize', 'dataBase64', 'serverCreatedAt'
+        ])
+        && d.keys().hasOnly([
+          'ownerUid', 'fileName', 'fileType', 'fileSize', 'dataBase64', 'serverCreatedAt'
+        ])
+        && isValidId(d.ownerUid)
+        && isShortString(d.fileName, 1, 200)
+        && isShortString(d.fileType, 0, 120)
+        && d.fileSize is int && d.fileSize >= 1 && d.fileSize <= 512000
+        && d.dataBase64 is string && d.dataBase64.size() >= 1 && d.dataBase64.size() <= 700000
         && d.serverCreatedAt is timestamp;
     }
 
@@ -486,7 +507,7 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.toUid is string;
+      allow list: if isSignedIn() && resource.data.stars >= 1;
       allow create: if isValidId(reviewId)
         && isSignedIn()
         && isValidReview(incoming())
@@ -559,6 +580,29 @@ service cloud.firestore {
         && incoming().serverCreatedAt == request.time;
       allow update: if false;
       allow delete: if isValidId(resourceId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      match /file/{docId} {
+        allow get: if isValidId(resourceId)
+          && docId == 'payload'
+          && isSignedIn()
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/resources/$(resourceId)).data.visibleUids
+            || isAdmin()
+          );
+        allow list: if false;
+        allow create: if isValidId(resourceId)
+          && docId == 'payload'
+          && isSignedIn()
+          && isValidResourceFile(incoming())
+          && incoming().ownerUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && getAfter(/databases/$(database)/documents/resources/$(resourceId)).data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(resourceId)
+          && docId == 'payload'
+          && isSignedIn()
+          && (existing().ownerUid == request.auth.uid || isAdmin());
+      }
     }
 
     match /notifications/{notifId} {

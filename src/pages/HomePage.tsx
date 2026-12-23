@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { StarRatingDisplay } from '../components/StarRatingDisplay';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
 import type { PlatformReview } from '../types/skillswap';
@@ -363,21 +364,25 @@ export const HomePage: React.FC = () => {
                       Your Rating {stars > 0 ? `(${stars}/5)` : '(select 1–5 stars)'}
                     </span>
                     <div className="d-flex flex-wrap gap-2" role="group" aria-label="Choose rating stars">
-                      {[1, 2, 3, 4, 5].map((value) => (
-                        <button
-                          key={value}
-                          type="button"
-                          className={`btn btn-sm ${value <= stars ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
-                          onClick={() => {
-                            setStars(value);
-                            if (reviewError) setReviewError('');
-                          }}
-                          aria-pressed={value === stars}
-                          aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
-                        >
-                          {value <= stars ? '★' : '☆'} {value}
-                        </button>
-                      ))}
+                      {[1, 2, 3, 4, 5].map((value) => {
+                        const active = value <= stars;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            className={`btn btn-sm d-inline-flex align-items-center gap-1 ${active ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary'}`}
+                            onClick={() => {
+                              setStars(value);
+                              if (reviewError) setReviewError('');
+                            }}
+                            aria-pressed={value === stars}
+                            aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
+                          >
+                            <i className={`bi ${active ? 'bi-star-fill' : 'bi-star'}`} aria-hidden="true" />
+                            <span>{value}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -429,12 +434,9 @@ export const HomePage: React.FC = () => {
                   {reviews.slice(0, 6).map((r) => (
                     <div key={r.id} className="p-3 border rounded-3">
                       <div className="d-flex justify-content-between align-items-center gap-2 mb-1">
-                        <div>
-                          <strong className="small me-2">{r.authorName}</strong>
-                          <span className="text-warning small" aria-label={`${r.stars} out of 5 stars`}>
-                            {'★'.repeat(r.stars)}
-                            {'☆'.repeat(5 - r.stars)}
-                          </span>
+                        <div className="d-inline-flex flex-wrap align-items-center gap-2">
+                          <strong className="small">{r.authorName}</strong>
+                          <StarRatingDisplay rating={r.stars} showValue />
                         </div>
                         <span className="small text-muted ss-mono">{r.createdAt}</span>
                       </div>

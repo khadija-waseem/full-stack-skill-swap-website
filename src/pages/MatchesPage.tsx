@@ -10,7 +10,7 @@ import type { SkillMatch } from '../types/skillswap';
 type MatchFilter = 'all' | 'mutual' | 'credit' | 'online';
 
 export const MatchesPage: React.FC = () => {
-  const { matches, requestSession, openRatingPrompt, reportUser, blockUser, addToast } = useSkillSwap();
+  const { currentUser, matches, requestSession, openRatingPrompt, reportUser, blockUser, addToast } = useSkillSwap();
   useDocumentTitle('Smart Skill Matches');
 
   const [filter, setFilter] = useState<MatchFilter>('all');
@@ -136,11 +136,18 @@ export const MatchesPage: React.FC = () => {
 
       {filtered.length ? (
         <div className="ss-grid-3">
-          {filtered.map((partner) => (
-            <PartnerCard
-              key={partner.id}
-              partner={partner}
-              onRequestSession={handleOpenRequest}
+          {filtered.map((partner) => {
+            const myLatestReview = currentUser
+              ? [...partner.reviews]
+                  .filter((r) => r.from === currentUser.id)
+                  .sort((a, b) => b.id - a.id)[0]
+              : undefined;
+            return (
+              <PartnerCard
+                key={partner.id}
+                partner={partner}
+                myRating={myLatestReview ? myLatestReview.stars : null}
+                onRequestSession={handleOpenRequest}
               onRate={(p) =>
                 openRatingPrompt({
                   targetUserId: p.id,
@@ -159,7 +166,8 @@ export const MatchesPage: React.FC = () => {
                 addToast(`${p.name} has been blocked.`);
               }}
             />
-          ))}
+            );
+          })}
         </div>
       ) : (
         <EmptyState

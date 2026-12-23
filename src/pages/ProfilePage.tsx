@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { ModalDialog } from '../components/ModalDialog';
+import { StarRatingDisplay } from '../components/StarRatingDisplay';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { useDocumentTitle } from '../hooks/useSkillSwapHooks';
 
@@ -65,9 +66,6 @@ export const ProfilePage: React.FC = () => {
     }
   };
 
-  const starsDisplay =
-    '★'.repeat(Math.round(currentUser.rating)) + '☆'.repeat(5 - Math.round(currentUser.rating));
-
   return (
     <div className="py-2">
       <h1 className="h2 fw-bold mb-4">Profile &amp; Email Verification</h1>
@@ -86,11 +84,11 @@ export const ProfilePage: React.FC = () => {
                 </h2>
                 <div className="small text-muted">{currentUser.email}</div>
                 {currentUser.reviewCount > 0 ? (
-                  <>
-                    <span className="text-warning">{starsDisplay}</span>{' '}
-                    <small className="fw-semibold ss-mono">{currentUser.rating}</small>{' '}
+                  <div className="d-inline-flex align-items-center gap-1 mt-1">
+                    <StarRatingDisplay rating={currentUser.rating} />
+                    <small className="fw-semibold ss-mono">{currentUser.rating}</small>
                     <small className="text-muted">({currentUser.reviewCount})</small>
-                  </>
+                  </div>
                 ) : (
                   <small className="text-muted">No ratings yet</small>
                 )}
@@ -199,13 +197,14 @@ export const ProfilePage: React.FC = () => {
             {currentUser.reviews.length ? (
               currentUser.reviews.map((r) => (
                 <div key={r.id} className="py-3 border-top">
-                  <span className="text-warning">
-                    {'★'.repeat(r.stars)}
-                    {'☆'.repeat(5 - r.stars)}
-                  </span>{' '}
-                  <strong className="ms-2 small">{r.fromName}</strong>
-                  <span className="small text-muted ss-mono float-end">{r.createdAt}</span>
-                  <div className="small text-secondary mt-1">{r.text}</div>
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div className="d-inline-flex align-items-center gap-2">
+                      <StarRatingDisplay rating={r.stars} showValue />
+                      <strong className="small">{r.fromName}</strong>
+                    </div>
+                    <span className="small text-muted ss-mono">{r.createdAt}</span>
+                  </div>
+                  {r.text && <div className="small text-secondary mt-1">{r.text}</div>}
                 </div>
               ))
             ) : (

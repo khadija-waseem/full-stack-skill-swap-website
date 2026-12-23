@@ -9,12 +9,12 @@ interface CallOverlayProps {
   onEnd: (didConnect?: boolean) => void;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
+const DEFAULT_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
   ],
 };
 
@@ -36,17 +36,17 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const remoteAudioStreamRef = useRef<MediaStream | null>(null);
-  const remoteVideoStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const meterTimerRef = useRef<number | null>(null);
+  const statsTimerRef = useRef<number | null>(null);
+  const iceRetryTimerRef = useRef<number | null>(null);
+  const prevBytesSentRef = useRef(0);
+  const prevBytesRecvRef = useRef(0);
   const onEndRef = useRef(onEnd);
   const endedRef = useRef(false);
   const wasConnectedRef = useRef(false);
-  const hasRemoteAudioTrackRef = useRef(false);
   const ringTimeoutRef = useRef<number | null>(null);
+  const remoteAudioTrackRef = useRef<MediaStreamTrack | null>(null);
 
   const [status, setStatus] = useState('Connecting…');
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
@@ -59,15 +59,14 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [remoteAudioLevel, setRemoteAudioLevel] = useState(0);
+  const [audioFlowLabel, setAudioFlowLabel] = useState('');
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
 
-  // Keep latest onEnd callback without restarting the WebRTC session
   useEffect(() => {
     onEndRef.current = onEnd;
   }, [onEnd]);
 
-  // Live call duration timer
   useEffect(() => {
     if (!connectedAt) {
       setElapsedSec(0);
@@ -79,9 +78,15 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     return () => window.clearInterval(timer);
   }, [connectedAt]);
 
-  const tryPlayRemoteAudio = async () => {
+  const forcePlayRemoteAudio = async (freshTrack?: MediaStreamTrack | null) => {
     const audioEl = remoteAudioRef.current;
     if (!audioEl) return;
+    const track = freshTrack || remoteAudioTrackRef.current;
+    if (track) {
+      track.enabled = true;
+      // Assign a fresh MediaStream containing only the remote audio track so Chrome always binds the decoder sink
+      audioEl.srcObject = new MediaStream([track]);
+    }
     audioEl.muted = false;
     audioEl.volume = 1;
     try {
@@ -99,8 +104,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     let active = true;
     endedRef.current = false;
     wasConnectedRef.current = false;
-    hasRemoteAudioTrackRef.current = false;
     pendingIceRef.current = [];
+    remoteAudioTrackRef.current = null;
+    prevBytesSentRef.current = 0;
+    prevBytesRecvRef.current = 0;
+
     setMediaNotice(null);
     setMuted(false);
     setCameraOff(false);
@@ -111,72 +119,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     setAudioBlocked(false);
     setMicLevel(0);
     setRemoteAudioLevel(0);
+    setAudioFlowLabel('');
     setConnectedAt(null);
-
-    const remoteAudioStream = new MediaStream();
-    const remoteVideoStream = new MediaStream();
-    remoteAudioStreamRef.current = remoteAudioStream;
-    remoteVideoStreamRef.current = remoteVideoStream;
-
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteAudioStream;
-      remoteAudioRef.current.muted = false;
-      remoteAudioRef.current.volume = 1;
-    }
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteVideoStream;
-    }
-
-    const startAudioMeters = (localStream: MediaStream | null, incomingAudio: MediaStream) => {
-      try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = audioCtxRef.current || new AudioCtx();
-        audioCtxRef.current = ctx;
-        if (ctx.state === 'suspended') {
-          void ctx.resume().catch(() => {});
-        }
-
-        let localAnalyser: AnalyserNode | null = null;
-        if (localStream && localStream.getAudioTracks().length > 0) {
-          const src = ctx.createMediaStreamSource(localStream);
-          localAnalyser = ctx.createAnalyser();
-          localAnalyser.fftSize = 256;
-          src.connect(localAnalyser);
-        }
-
-        let remoteAnalyser: AnalyserNode | null = null;
-        const localBuf = new Uint8Array(128);
-        const remoteBuf = new Uint8Array(128);
-
-        if (meterTimerRef.current) window.clearInterval(meterTimerRef.current);
-        meterTimerRef.current = window.setInterval(() => {
-          if (!active) return;
-          if (localAnalyser) {
-            localAnalyser.getByteFrequencyData(localBuf);
-            const avg = localBuf.reduce((s, v) => s + v, 0) / localBuf.length;
-            setMicLevel(Math.min(100, Math.round((avg / 64) * 100)));
-          }
-          if (!remoteAnalyser && incomingAudio.getAudioTracks().length > 0) {
-            try {
-              const rSrc = ctx.createMediaStreamSource(incomingAudio);
-              remoteAnalyser = ctx.createAnalyser();
-              remoteAnalyser.fftSize = 256;
-              rSrc.connect(remoteAnalyser);
-            } catch {
-              // Ignore if browser rejects analysing remote stream
-            }
-          }
-          if (remoteAnalyser) {
-            remoteAnalyser.getByteFrequencyData(remoteBuf);
-            const avg = remoteBuf.reduce((s, v) => s + v, 0) / remoteBuf.length;
-            setRemoteAudioLevel(Math.min(100, Math.round((avg / 64) * 100)));
-          }
-        }, 180);
-      } catch {
-        // Audio metering is strictly optional UI feedback
-      }
-    };
 
     const scheduleAutoClose = (delayMs = 1800) => {
       if (endedRef.current) return;
@@ -193,6 +137,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       }
     };
 
+    const clearIceRetry = () => {
+      if (iceRetryTimerRef.current) {
+        window.clearTimeout(iceRetryTimerRef.current);
+        iceRetryTimerRef.current = null;
+      }
+    };
+
     const flushPendingIce = async (pc: RTCPeerConnection) => {
       if (!pc.remoteDescription) return;
       const queued = [...pendingIceRef.current];
@@ -201,7 +152,25 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         try {
           await pc.addIceCandidate(new RTCIceCandidate(candidate));
         } catch {
-          // Ignore individual stale candidates
+          // Ignore stale candidates
+        }
+      }
+    };
+
+    const ensureAudioSendRecv = (pc: RTCPeerConnection, stream: MediaStream | null) => {
+      const localAudio = stream?.getAudioTracks()[0] || null;
+      const audioTransceiver = pc.getTransceivers().find(
+        (tr) => tr.receiver?.track?.kind === 'audio' || tr.sender?.track?.kind === 'audio'
+      );
+      if (audioTransceiver) {
+        if (localAudio) {
+          localAudio.enabled = true;
+          audioTransceiver.direction = 'sendrecv';
+          if (audioTransceiver.sender.track !== localAudio) {
+            void audioTransceiver.sender.replaceTrack(localAudio).catch(() => {});
+          }
+        } else if (audioTransceiver.direction === 'inactive') {
+          audioTransceiver.direction = 'recvonly';
         }
       }
     };
@@ -221,19 +190,18 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         });
       }
 
-      // Ensure receive-only transceivers exist if local mic/camera is unavailable
       if (audioTracks.length === 0) {
         try {
           pc.addTransceiver('audio', { direction: 'recvonly' });
         } catch {
-          // Ignore if browser rejects transceiver
+          // Ignore unsupported transceiver options
         }
       }
       if (callType === 'video' && videoTracks.length === 0) {
         try {
           pc.addTransceiver('video', { direction: 'recvonly' });
         } catch {
-          // Ignore if browser rejects transceiver
+          // Ignore unsupported transceiver options
         }
       }
     };
@@ -243,52 +211,103 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       track.enabled = true;
 
       if (track.kind === 'audio') {
-        const exists = remoteAudioStream.getAudioTracks().some((t) => t.id === track.id);
-        if (!exists) {
-          remoteAudioStream.addTrack(track);
-        }
-        hasRemoteAudioTrackRef.current = true;
+        remoteAudioTrackRef.current = track;
         setHasRemoteAudio(true);
+        void forcePlayRemoteAudio(track);
 
-        const audioEl = remoteAudioRef.current;
-        if (audioEl) {
-          if (audioEl.srcObject !== remoteAudioStream) {
-            audioEl.srcObject = remoteAudioStream;
-          }
-          void tryPlayRemoteAudio();
-        }
-
-        // Retry playback once the browser unmutes/activates the incoming audio track
         track.onunmute = () => {
           if (!active) return;
-          void tryPlayRemoteAudio();
+          void forcePlayRemoteAudio(track);
         };
       } else if (track.kind === 'video') {
-        const exists = remoteVideoStream.getVideoTracks().some((t) => t.id === track.id);
-        if (!exists) {
-          remoteVideoStream.addTrack(track);
-        }
         setHasRemoteVideo(true);
-
         const videoEl = remoteVideoRef.current;
         if (videoEl) {
           videoEl.muted = true;
-          if (videoEl.srcObject !== remoteVideoStream) {
-            videoEl.srcObject = remoteVideoStream;
-          }
+          videoEl.srcObject = new MediaStream([track]);
           void videoEl.play().catch(() => {});
         }
       }
-
-      wasConnectedRef.current = true;
-      setConnectedAt((prev) => prev ?? Date.now());
-      setStatus('Connected (Live)');
-      clearRingTimeout();
     };
 
-    const createPeer = () => {
+    // Real WebRTC getStats() polling — avoids Chromium crbug.com/933677 (AudioContext hijacking remote WebRTC audio)
+    const startStatsPolling = (pc: RTCPeerConnection) => {
+      if (statsTimerRef.current) window.clearInterval(statsTimerRef.current);
+      statsTimerRef.current = window.setInterval(() => {
+        if (!active || pc.connectionState === 'closed') return;
+        void pc
+          .getStats()
+          .then((report) => {
+            if (!active) return;
+            let bytesSent = 0;
+            let bytesRecv = 0;
+            let localLevel = 0;
+            let remoteLevel = 0;
+
+            report.forEach((stat) => {
+              if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
+                bytesSent += Number(stat.bytesSent || 0);
+              } else if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
+                bytesRecv += Number(stat.bytesReceived || 0);
+                if (typeof stat.audioLevel === 'number') {
+                  remoteLevel = Math.max(remoteLevel, stat.audioLevel);
+                }
+              } else if (stat.type === 'media-source' && stat.kind === 'audio') {
+                if (typeof stat.audioLevel === 'number') {
+                  localLevel = Math.max(localLevel, stat.audioLevel);
+                }
+              }
+            });
+
+            const sentDelta = bytesSent - prevBytesSentRef.current;
+            const recvDelta = bytesRecv - prevBytesRecvRef.current;
+            prevBytesSentRef.current = bytesSent;
+            prevBytesRecvRef.current = bytesRecv;
+
+            setMicLevel(Math.min(100, Math.round(localLevel * 180)));
+            setRemoteAudioLevel(Math.min(100, Math.round(remoteLevel * 180)));
+
+            const iceOk = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+            if (iceOk) {
+              if (sentDelta > 0 && recvDelta > 0) {
+                setAudioFlowLabel('Two-way audio live');
+              } else if (sentDelta === 0 && recvDelta === 0) {
+                setAudioFlowLabel('No audio packets yet — check network/Wi-Fi or mic');
+              } else if (sentDelta === 0) {
+                setAudioFlowLabel('Receiving audio only — check your mic');
+              } else {
+                setAudioFlowLabel('Sending audio only — waiting for partner voice');
+              }
+            } else if (pc.iceConnectionState === 'checking') {
+              setAudioFlowLabel('Negotiating direct audio path…');
+            } else if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+              setAudioFlowLabel('Network blocked direct audio — try same Wi-Fi');
+            }
+          })
+          .catch(() => {});
+      }, 900);
+    };
+
+    const loadRtcConfig = async (): Promise<RTCConfiguration> => {
+      try {
+        const resp = await fetch('/api/rtc-config');
+        if (resp.ok) {
+          const data = (await resp.json()) as { iceServers?: RTCIceServer[] };
+          if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            return { iceServers: data.iceServers };
+          }
+        }
+      } catch {
+        // Fallback to built-in STUN servers
+      }
+      return DEFAULT_RTC_CONFIG;
+    };
+
+    const createPeer = async (stream: MediaStream | null) => {
       if (pcRef.current) return pcRef.current;
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const cfg = await loadRtcConfig();
+      if (!active) return null;
+      const pc = new RTCPeerConnection(cfg);
 
       pc.onicecandidate = (e) => {
         if (e.candidate) {
@@ -298,34 +317,58 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
       pc.ontrack = (e) => {
         handleIncomingTrack(e.track);
-        if (e.streams && e.streams[0]) {
-          e.streams[0].getTracks().forEach((t) => {
-            if (t.id !== e.track.id) handleIncomingTrack(t);
-          });
+      };
+
+      const markMediaConnected = () => {
+        wasConnectedRef.current = true;
+        setConnectedAt((prev) => prev ?? Date.now());
+        setStatus('Connected (Live)');
+        clearRingTimeout();
+        clearIceRetry();
+        void forcePlayRemoteAudio();
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (!active) return;
+        const st = pc.iceConnectionState;
+        if (st === 'connected' || st === 'completed') {
+          markMediaConnected();
+        } else if (st === 'checking') {
+          setStatus('Connecting audio path…');
+          clearIceRetry();
+          iceRetryTimerRef.current = window.setTimeout(() => {
+            if (!active || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
+            setMediaNotice('Direct audio is slow on this network. Trying to reconnect — if it stays silent, both users should try the same Wi-Fi or mobile hotspot.');
+            try {
+              pc.restartIce();
+            } catch {
+              // Ignore if restartIce is unavailable
+            }
+          }, 8000);
+        } else if (st === 'disconnected') {
+          setStatus('Reconnecting audio…');
+        } else if (st === 'failed') {
+          setStatus('Audio blocked by network/firewall');
+          setMediaNotice('This network/firewall blocked the direct peer connection. Try switching Wi-Fi or using a hotspot.');
+          try {
+            pc.restartIce();
+          } catch {
+            // Ignore
+          }
         }
       };
 
       pc.onconnectionstatechange = () => {
         if (!active) return;
         if (pc.connectionState === 'connected') {
-          wasConnectedRef.current = true;
-          setConnectedAt((prev) => prev ?? Date.now());
-          setStatus('Connected (Live)');
-          clearRingTimeout();
-          // Re-verify remote audio playback as soon as ICE/DTLS settles
-          void tryPlayRemoteAudio();
-          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-            void audioCtxRef.current.resume().catch(() => {});
-          }
-        } else if (pc.connectionState === 'connecting') {
-          setStatus('Connecting media…');
-        } else if (pc.connectionState === 'disconnected') {
-          setStatus('Reconnecting…');
+          markMediaConnected();
         } else if (pc.connectionState === 'failed') {
           setStatus('Connection failed — check network/firewall');
         }
       };
 
+      attachLocalTracks(pc, stream);
+      startStatsPolling(pc);
       pcRef.current = pc;
       return pc;
     };
@@ -335,99 +378,85 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         setMediaNotice('Browser requires HTTPS to access microphone/camera. Receive-only mode active.');
         return null;
       }
-      const audioConstraints: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+
+      const tryGetMedia = async (constraints: MediaStreamConstraints) => {
+        return navigator.mediaDevices.getUserMedia(constraints);
       };
+
+      let stream: MediaStream | null = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraints,
+        stream = await tryGetMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
           video:
             callType === 'video'
               ? { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }
               : false,
         });
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
-          return null;
-        }
-        stream.getAudioTracks().forEach((t) => {
-          t.enabled = true;
-        });
-        streamRef.current = stream;
-        setHasLocalMic(stream.getAudioTracks().length > 0);
-        if (stream.getAudioTracks().length === 0) {
-          setMediaNotice('No microphone track detected — the other person cannot hear you.');
-        }
-        if (localVideoRef.current && callType === 'video' && stream.getVideoTracks().length > 0) {
-          localVideoRef.current.srcObject = stream;
-          void localVideoRef.current.play().catch(() => {});
-          setHasLocalVideo(true);
-        }
-        return stream;
-      } catch (err) {
-        const name = err instanceof Error ? err.name : '';
-        if (callType === 'video') {
-          // Graceful fallback: try audio-only if camera failed/busy
-          try {
-            const audioOnly = await navigator.mediaDevices.getUserMedia({
-              audio: audioConstraints,
-              video: false,
-            });
-            if (!active) {
-              audioOnly.getTracks().forEach((t) => t.stop());
-              return null;
+      } catch {
+        // Retry with unconstrained audio in case a USB/Bluetooth headset rejects advanced audio flags
+        try {
+          stream = await tryGetMedia({
+            audio: true,
+            video: callType === 'video' ? true : false,
+          });
+        } catch (err) {
+          if (callType === 'video') {
+            try {
+              stream = await tryGetMedia({ audio: true, video: false });
+              setMediaNotice('Camera unavailable — continuing with audio only.');
+            } catch {
+              try {
+                stream = await tryGetMedia({ audio: false, video: true });
+                setMediaNotice('Microphone is blocked or unavailable — the other person cannot hear you.');
+              } catch {
+                // Fall through
+              }
             }
-            audioOnly.getAudioTracks().forEach((t) => {
-              t.enabled = true;
-            });
-            streamRef.current = audioOnly;
-            setHasLocalMic(audioOnly.getAudioTracks().length > 0);
-            setMediaNotice('Camera unavailable — continuing with audio only.');
-            return audioOnly;
-          } catch {
-            // Fall through to video-only attempt or receive-only
           }
-          // Try video-only if mic failed/blocked so user sees clear audio warning
-          try {
-            const videoOnly = await navigator.mediaDevices.getUserMedia({
-              audio: false,
-              video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-            });
-            if (!active) {
-              videoOnly.getTracks().forEach((t) => t.stop());
-              return null;
+          if (!stream) {
+            const name = err instanceof Error ? err.name : '';
+            if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+              setMediaNotice('Microphone/camera blocked. Allow access in Chrome address bar lock icon.');
+            } else {
+              setMediaNotice('No mic/camera detected — joined in receive-only mode.');
             }
-            streamRef.current = videoOnly;
-            setHasLocalMic(false);
-            if (localVideoRef.current && videoOnly.getVideoTracks().length > 0) {
-              localVideoRef.current.srcObject = videoOnly;
-              void localVideoRef.current.play().catch(() => {});
-              setHasLocalVideo(true);
-            }
-            setMediaNotice('Microphone is blocked or unavailable — the other person cannot hear you.');
-            return videoOnly;
-          } catch {
-            // Fall through to receive-only
+            return null;
           }
         }
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setMediaNotice('Microphone/camera blocked. Allow access in your browser address bar.');
-        } else {
-          setMediaNotice('No mic/camera detected — joined in receive-only mode.');
-        }
+      }
+
+      if (!active) {
+        stream.getTracks().forEach((t) => t.stop());
         return null;
       }
+
+      const audioTracks = stream.getAudioTracks();
+      audioTracks.forEach((t) => {
+        t.enabled = true;
+      });
+      streamRef.current = stream;
+      setHasLocalMic(audioTracks.length > 0);
+      if (audioTracks.length === 0) {
+        setMediaNotice('No microphone detected — the other person cannot hear you.');
+      }
+
+      if (localVideoRef.current && callType === 'video' && stream.getVideoTracks().length > 0) {
+        localVideoRef.current.srcObject = new MediaStream(stream.getVideoTracks());
+        void localVideoRef.current.play().catch(() => {});
+        setHasLocalVideo(true);
+      }
+
+      return stream;
     };
 
     const mediaReadyPromise = (async () => {
       const stream = await acquireLocalMedia();
       if (!active) return null;
-      const pc = createPeer();
-      attachLocalTracks(pc, stream);
-      startAudioMeters(stream, remoteAudioStream);
-      return pc;
+      return createPeer(stream);
     })();
 
     const unsubscribe = subscribeSignals(async (sig) => {
@@ -449,6 +478,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           setStatus('Setting up live connection…');
           const pc = await mediaReadyPromise;
           if (!active || !pc) return;
+          ensureAudioSendRecv(pc, streamRef.current);
           const offer = await pc.createOffer({
             offerToReceiveAudio: true,
             offerToReceiveVideo: callType === 'video',
@@ -462,11 +492,12 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           await pc.setRemoteDescription(
             new RTCSessionDescription(sig.payload.sdp as RTCSessionDescriptionInit)
           );
+          ensureAudioSendRecv(pc, streamRef.current);
           await flushPendingIce(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           sendSignal(partnerId, 'call:answer', { sdp: answer });
-          setStatus('Connecting live media…');
+          setStatus('Connecting audio path…');
         } else if (sig.event === 'call:answer') {
           const pc = pcRef.current;
           if (!pc) return;
@@ -502,7 +533,12 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         const sent = sendSignal(partnerId, 'call:ring', { callType });
         setStatus(sent ? `Calling ${partnerName}…` : 'Reconnecting to live server…');
         ringTimeoutRef.current = window.setTimeout(() => {
-          if (active && !endedRef.current && !hasRemoteAudioTrackRef.current && pc.connectionState !== 'connected') {
+          if (
+            active &&
+            !endedRef.current &&
+            pc.iceConnectionState !== 'connected' &&
+            pc.iceConnectionState !== 'completed'
+          ) {
             sendSignal(partnerId, 'call:end', {});
             setStatus(`No answer from ${partnerName}.`);
             scheduleAutoClose(1800);
@@ -517,13 +553,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     return () => {
       active = false;
       clearRingTimeout();
-      if (meterTimerRef.current) {
-        window.clearInterval(meterTimerRef.current);
-        meterTimerRef.current = null;
-      }
-      if (audioCtxRef.current) {
-        void audioCtxRef.current.close().catch(() => {});
-        audioCtxRef.current = null;
+      clearIceRetry();
+      if (statsTimerRef.current) {
+        window.clearInterval(statsTimerRef.current);
+        statsTimerRef.current = null;
       }
       unsubscribe();
       if (pcRef.current) {
@@ -534,14 +567,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
-      remoteAudioStreamRef.current = null;
-      remoteVideoStreamRef.current = null;
+      remoteAudioTrackRef.current = null;
     };
-    // Intentionally exclude onEnd & state flags so renders never restart the call
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partnerId, partnerName, callType, isInitiator, sendSignal, subscribeSignals]);
 
-  // If WS drops & reconnects before call is answered, remind user
   useEffect(() => {
     if (!wsConnected && partnerId && !connectedAt) {
       setStatus('Live connection interrupted — reconnecting…');
@@ -559,10 +589,29 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   };
 
   const handleEnableSound = () => {
-    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-      void audioCtxRef.current.resume().catch(() => {});
+    void forcePlayRemoteAudio();
+  };
+
+  const handleTestSpeaker = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 523.25;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.25);
+      osc.onended = () => {
+        void ctx.close().catch(() => {});
+      };
+    } catch {
+      // Ignore if AudioContext unavailable
     }
-    void tryPlayRemoteAudio();
+    void forcePlayRemoteAudio();
   };
 
   const toggleMute = () => {
@@ -593,7 +642,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         if (audioBlocked) handleEnableSound();
       }}
     >
-      {/* Dedicated always-mounted audio element keeps remote voice clear for both audio and video calls */}
+      {/* Dedicated audio element populated with a fresh MediaStream([track]) when remote audio arrives */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
       <div className="ss-call-topbar">
@@ -615,7 +664,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         <div className="px-3 py-2 bg-warning text-dark d-flex justify-content-between align-items-center gap-2 small">
           <span>
             <i className="bi bi-volume-mute-fill me-1" aria-hidden="true" />
-            Browser paused call audio.
+            Chrome paused call audio.
           </span>
           <button type="button" className="btn btn-sm btn-dark py-0" onClick={handleEnableSound}>
             Enable Sound
@@ -664,33 +713,40 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       </div>
 
       {connectedAt && (
-        <div className="px-3 py-2 bg-dark bg-opacity-75 text-light small d-flex justify-content-between align-items-center gap-3">
-          <div className="d-flex align-items-center gap-2 flex-grow-1">
-            <i
-              className={`bi ${!hasLocalMic || muted ? 'bi-mic-mute-fill text-warning' : 'bi-mic-fill text-success'}`}
-              aria-hidden="true"
-            />
-            <div className="progress flex-grow-1" style={{ height: '6px' }}>
-              <div
-                className={`progress-bar ${muted || !hasLocalMic ? 'bg-warning' : 'bg-success'}`}
-                style={{ width: `${muted || !hasLocalMic ? 0 : micLevel}%` }}
+        <div className="px-3 py-2 bg-dark bg-opacity-75 text-light small">
+          <div className="d-flex justify-content-between align-items-center gap-3 mb-1">
+            <div className="d-flex align-items-center gap-2 flex-grow-1">
+              <i
+                className={`bi ${!hasLocalMic || muted ? 'bi-mic-mute-fill text-warning' : 'bi-mic-fill text-success'}`}
+                aria-hidden="true"
               />
+              <div className="progress flex-grow-1" style={{ height: '6px' }}>
+                <div
+                  className={`progress-bar ${muted || !hasLocalMic ? 'bg-warning' : 'bg-success'}`}
+                  style={{ width: `${muted || !hasLocalMic ? 0 : micLevel}%` }}
+                />
+              </div>
+              <span className="ss-mono" style={{ fontSize: '0.7rem' }}>Mic</span>
             </div>
-            <span className="ss-mono" style={{ fontSize: '0.7rem' }}>Mic</span>
-          </div>
-          <div className="d-flex align-items-center gap-2 flex-grow-1">
-            <i
-              className={`bi ${hasRemoteAudio && !audioBlocked ? 'bi-volume-up-fill text-info' : 'bi-volume-mute-fill text-warning'}`}
-              aria-hidden="true"
-            />
-            <div className="progress flex-grow-1" style={{ height: '6px' }}>
-              <div
-                className="progress-bar bg-info"
-                style={{ width: `${hasRemoteAudio && !audioBlocked ? remoteAudioLevel : 0}%` }}
+            <div className="d-flex align-items-center gap-2 flex-grow-1">
+              <i
+                className={`bi ${hasRemoteAudio && !audioBlocked ? 'bi-volume-up-fill text-info' : 'bi-volume-mute-fill text-warning'}`}
+                aria-hidden="true"
               />
+              <div className="progress flex-grow-1" style={{ height: '6px' }}>
+                <div
+                  className={`progress-bar ${hasRemoteAudio && !audioBlocked ? 'bg-info' : 'bg-warning'}`}
+                  style={{ width: `${hasRemoteAudio && !audioBlocked ? remoteAudioLevel : 0}%` }}
+                />
+              </div>
+              <span className="ss-mono" style={{ fontSize: '0.7rem' }}>Audio</span>
             </div>
-            <span className="ss-mono" style={{ fontSize: '0.7rem' }}>Audio</span>
           </div>
+          {audioFlowLabel && (
+            <div className="text-center text-light opacity-75" style={{ fontSize: '0.7rem' }}>
+              {audioFlowLabel}
+            </div>
+          )}
         </div>
       )}
 
@@ -704,6 +760,16 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         >
           <i className={`bi ${muted ? 'bi-mic-mute-fill' : 'bi-mic-fill'} me-1`} aria-hidden="true" />
           {!hasLocalMic ? 'No Mic' : muted ? 'Unmute' : 'Mute'}
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-light"
+          onClick={handleTestSpeaker}
+          title="Play a quick chime to verify speaker output"
+        >
+          <i className="bi bi-volume-up me-1" aria-hidden="true" />
+          Sound Test
         </button>
 
         {callType === 'video' && (

@@ -17,6 +17,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -41,6 +42,13 @@ import {
   type UserDocData,
   type UserPrivateDocData,
 } from '../services/firestoreData';
+import {
+  MAX_RESOURCE_BASE64_CHARS,
+  MAX_RESOURCE_FILE_BYTES,
+  sanitizeFileName,
+  triggerBase64Download,
+  type UploadedResourceFile,
+} from '../utils/resourceFiles';
 import type {
   AvailabilityStatus,
   ChatMessage,
@@ -212,7 +220,9 @@ interface SkillSwapContextValue {
     sharedWithId: number | null;
     url?: string;
     content: string;
+    file?: UploadedResourceFile | null;
   }) => Promise<void>;
+  downloadResourceFile: (id: number) => Promise<void>;
   deleteResource: (id: number) => Promise<void>;
 
   // Notifications & Safety
@@ -418,7 +428,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     // 4. Reviews
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'reviews'), where('toUid', '>', ''), limit(200)),
+        query(collection(db, 'reviews'), where('stars', '>=', 1), limit(200)),
         (snap) => {
           const list = snap.docs.map((d) => mapReviewDoc(d.data())).sort((a, b) => b.id - a.id);
           setRawReviews(list);
@@ -568,6 +578,10 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 skill: String(data.skill),
                 url: data.url ? String(data.url) : undefined,
                 content: String(data.content || ''),
+                fileName: data.fileName ? String(data.fileName) : undefined,
+                fileType: data.fileType ? String(data.fileType) : undefined,
+                fileSize: data.fileSize ? Number(data.fileSize) : undefined,
+                hasFile: Boolean(data.hasFile),
                 createdAt: String(data.createdAt || todayIso()),
               };
             })
@@ -1394,19 +1408,18 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (targetUid === myUid) throw new Error('You cannot rate yourself.');
 
       const docId = `rev_${myUid}_${targetUid}_${sessionId ?? 'direct'}`;
-      const existing = rawReviews.find(
-        (r) => r.from === myProfile.appId && r.to === resolvedTargetId && r.session === (sessionId ?? null)
-      );
+      const revRef = doc(db, 'reviews', docId);
       try {
-        if (existing) {
-          await updateDoc(doc(db, 'reviews', docId), {
+        const snap = await getDoc(revRef);
+        if (snap.exists()) {
+          await updateDoc(revRef, {
             stars: clampedStars,
             text: text.trim().slice(0, 1000),
             createdAt: todayIso(),
             updatedAt: serverTimestamp(),
           });
         } else {
-          await setDoc(doc(db, 'reviews', docId), {
+          await setDoc(revRef, {
             id: newNumericId(),
             toUid: targetUid,
             fromUid: myUid,
@@ -1429,12 +1442,12 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           `${myProfile.name} rated their experience with you (${clampedStars}/5 stars).`,
           '/profile'
         );
-        addToast('Rating saved', 'success');
+        addToast(`Rating saved (${clampedStars}/5 stars)`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `reviews/${docId}`);
       }
     },
-    [myUid, myProfile, rawSessions, rawReviews, uidByAppId, pushNotification, addToast]
+    [myUid, myProfile, rawSessions, uidByAppId, pushNotification, addToast]
   );
 
   // Contacts & Messaging
@@ -1580,21 +1593,38 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       sharedWithId: number | null;
       url?: string;
       content: string;
+      file?: UploadedResourceFile | null;
     }) => {
       if (!myUid || !myProfile) return;
       const sharedUid = payload.sharedWithId ? uidByAppId.get(payload.sharedWithId) || null : null;
       const sharedName = payload.sharedWithId
         ? profileByAppId.get(payload.sharedWithId)?.name || 'Member'
         : 'Personal';
-      const safeUrl = payload.type === 'link' ? sanitizeHttpUrl(payload.url) : null;
-      if (payload.type === 'link' && !safeUrl) {
+      const trimmedUrl = payload.url?.trim() || '';
+      const safeUrl = trimmedUrl ? sanitizeHttpUrl(trimmedUrl) : null;
+      if (trimmedUrl && !safeUrl) {
         throw new Error('Please enter a valid http:// or https:// URL.');
+      }
+      if (payload.type === 'link' && !safeUrl) {
+        throw new Error('Please enter a valid http:// or https:// link URL.');
+      }
+      const file = payload.file ?? null;
+      if (file) {
+        if (file.size < 1 || file.size > MAX_RESOURCE_FILE_BYTES) {
+          throw new Error('Uploaded file must be 500 KB or smaller.');
+        }
+        if (!file.dataBase64 || file.dataBase64.length > MAX_RESOURCE_BASE64_CHARS) {
+          throw new Error('Uploaded file data exceeds the 500 KB limit.');
+        }
       }
       const id = newNumericId();
       const docId = `res_${id}`;
       const visibleUids = sharedUid && sharedUid !== myUid ? [myUid, sharedUid] : [myUid];
+      const safeFileName = file ? sanitizeFileName(file.name).slice(0, 200) : undefined;
+      const safeFileType = file ? (file.type || 'application/octet-stream').slice(0, 120) : undefined;
       try {
-        await setDoc(doc(db, 'resources', docId), {
+        const resDocRef = doc(db, 'resources', docId);
+        const baseDoc: Record<string, unknown> = {
           id,
           ownerUid: myUid,
           ownerId: myProfile.appId,
@@ -1610,13 +1640,65 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           content: payload.content.trim().slice(0, 4000),
           createdAt: todayIso(),
           serverCreatedAt: serverTimestamp(),
-        });
-        addToast('Resource saved', 'success');
+        };
+        if (file && safeFileName && safeFileType) {
+          baseDoc.fileName = safeFileName;
+          baseDoc.fileType = safeFileType;
+          baseDoc.fileSize = file.size;
+          baseDoc.hasFile = true;
+          const batch = writeBatch(db);
+          batch.set(resDocRef, baseDoc);
+          batch.set(doc(db, 'resources', docId, 'file', 'payload'), {
+            ownerUid: myUid,
+            fileName: safeFileName,
+            fileType: safeFileType,
+            fileSize: file.size,
+            dataBase64: file.dataBase64,
+            serverCreatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+        } else {
+          await setDoc(resDocRef, baseDoc);
+        }
+        addToast(file ? 'Resource & file uploaded' : 'Resource saved', 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `resources/${docId}`);
+        throw new Error('Could not save resource. Please check your connection and try again.');
       }
     },
     [myUid, myProfile, uidByAppId, profileByAppId, addToast]
+  );
+
+  const downloadResourceFile = useCallback(
+    async (id: number) => {
+      const r = rawResources.find((x) => x.id === id);
+      if (!r || !r.hasFile) {
+        addToast('No file attached to this resource.', 'info');
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'resources', r.docId, 'file', 'payload'));
+        if (!snap.exists()) {
+          addToast('File payload was not found.', 'danger');
+          return;
+        }
+        const data = snap.data();
+        const base64 = String(data.dataBase64 || '');
+        if (!base64) {
+          addToast('File data is empty or corrupted.', 'danger');
+          return;
+        }
+        triggerBase64Download(
+          base64,
+          String(data.fileName || r.fileName || 'document'),
+          String(data.fileType || r.fileType || 'application/octet-stream')
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `resources/${r.docId}/file/payload`);
+        addToast('Could not download file. Please try again.', 'danger');
+      }
+    },
+    [rawResources, addToast]
   );
 
   const deleteResource = useCallback(
@@ -1624,7 +1706,14 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const r = rawResources.find((x) => x.id === id);
       if (!r) return;
       try {
-        await deleteDoc(doc(db, 'resources', r.docId));
+        if (r.hasFile) {
+          const batch = writeBatch(db);
+          batch.delete(doc(db, 'resources', r.docId, 'file', 'payload'));
+          batch.delete(doc(db, 'resources', r.docId));
+          await batch.commit();
+        } else {
+          await deleteDoc(doc(db, 'resources', r.docId));
+        }
         addToast('Resource removed');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `resources/${r.docId}`);
@@ -1873,7 +1962,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setLoading(true);
       await hydrateAuthUser(auth.currentUser);
     } else {
-      await getDocs(query(collection(db, 'platformReviews'), limit(1))).catch(() => {});
+      await getDocs(query(collection(db, 'platformReviews'), where('stars', '>=', 1), limit(1))).catch(() => {});
       setLoadError(null);
       setLoading(false);
     }
@@ -1937,6 +2026,7 @@ export const SkillSwapProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     deleteGoal,
     resources,
     addResource,
+    downloadResourceFile,
     deleteResource,
     notifications,
     markNotificationRead,

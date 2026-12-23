@@ -228,12 +228,51 @@ textarea:focus-visible {
   background-color: var(--ss-brand-soft);
 }
 
+.btn-ss-icon {
+  background-color: var(--ss-surface);
+  color: var(--ss-ink-secondary);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-sm);
+  height: 36px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-ss-icon:hover {
+  border-color: var(--ss-brand);
+  color: var(--ss-brand);
+  background-color: var(--ss-brand-soft);
+}
+
+.btn-ss-icon.danger:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+  background-color: #fef2f2;
+}
+
+.ss-partner-icon-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  width: 100%;
+}
+
 /* Surfaces & Cards */
 .ss-card {
   background: var(--ss-surface);
   border: 1px solid var(--ss-border);
   border-radius: var(--ss-radius);
   padding: 1.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ss-avatar {
@@ -389,6 +428,9 @@ textarea:focus-visible {
   .btn-ss-primary,
   .btn-ss-outline {
     min-height: 44px;
+  }
+  .btn-ss-icon {
+    height: 42px;
   }
 }
 

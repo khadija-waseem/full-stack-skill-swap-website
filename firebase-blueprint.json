@@ -189,10 +189,28 @@
         "skill": { "type": "string", "minLength": 1, "maxLength": 120 },
         "url": { "type": "string", "maxLength": 500 },
         "content": { "type": "string", "maxLength": 4000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileType": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "integer" },
+        "hasFile": { "type": "boolean" },
         "createdAt": { "type": "string", "minLength": 10, "maxLength": 10 },
         "serverCreatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "ownerId", "ownerName", "sharedWithName", "visibleUids", "title", "type", "skill", "content", "createdAt", "serverCreatedAt"]
+    },
+    "LearningResourceFile": {
+      "title": "LearningResourceFile",
+      "description": "Uploaded file payload (capped at 500 KB raw / 700 KB base64) fetched on demand when downloading.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileType": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "integer" },
+        "dataBase64": { "type": "string", "minLength": 1, "maxLength": 700000 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "fileName", "fileType", "fileSize", "dataBase64", "serverCreatedAt"]
     },
     "NotificationItem": {
       "title": "NotificationItem",
@@ -269,6 +287,7 @@
     "/transactions/{txId}": { "schema": { "$ref": "#/entities/CreditTransaction" }, "description": "Skill credit ledger." },
     "/goals/{goalId}": { "schema": { "$ref": "#/entities/LearningGoal" }, "description": "Member learning goals." },
     "/resources/{resourceId}": { "schema": { "$ref": "#/entities/LearningResource" }, "description": "Shared learning resources." },
+    "/resources/{resourceId}/file/{docId}": { "schema": { "$ref": "#/entities/LearningResourceFile" }, "description": "On-demand downloadable file payload for a learning resource (docId = 'payload')." },
     "/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Member notifications." },
     "/reports/{reportId}": { "schema": { "$ref": "#/entities/UserReport" }, "description": "Moderation reports." },
     "/tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets." }
